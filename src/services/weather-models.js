@@ -181,8 +181,8 @@ export function parseDailyForecast(forecastDaily) {
 
     return {
       date: dateStr,
-      maxTemp: Number(tempItem.to) || 0,
-      minTemp: Number(tempItem.from) || 0,
+      maxTemp: Number(tempItem.from) || 0,
+      minTemp: Number(tempItem.to) || 0,
       weatherDay,
       weatherNight,
       icon: getWeatherIcon(weatherDay),
