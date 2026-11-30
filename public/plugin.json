@@ -1,4 +1,7 @@
 {
+  "name": "he-calendar",
+  "title": "合社日历",
+  "version": "1.6.0",
   "main": "index.html",
   "preload": "preload/services.js",
   "logo": "logo.png",

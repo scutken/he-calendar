@@ -1,12 +1,12 @@
 # 合社日历
 
-> 有温度的中国风日历🍵 - 支持网页与 uTools 插件
+> 有温度的中国风日历🍵 - 支持网页、uTools 与 ZTools 插件
 >
 > [开源地址](https://github.com/scutken/he-calendar) | [在线示例](https://cal.heshe.tech)
 
 ## 应用介绍
 
-合社日历是一款融合中国传统文化元素的精美日历插件，专为 uTools 用户设计。它不仅是一个简单的日历工具，更是一个能让你感受中国传统文化魅力的数字艺术品。
+合社日历是一款融合中国传统文化元素的精美日历插件，支持 uTools、ZTools 与网页使用。它不仅是一个简单的日历工具，更是一个能让你感受中国传统文化魅力的数字艺术品。
 
 ### ✨ 核心特色
 
@@ -38,13 +38,24 @@
 
 ### 🚀 快速使用
 
-在 uTools 中通过以下关键词唤起插件：
+在 uTools 或 ZTools 中通过以下关键词唤起插件：
 
 - `日历`
 - `万年历`
 - `黄历`
 - `天气` — 搜索城市查看天气
 - `calendar`
+
+### 插件开发与构建
+
+1. 使用 Node.js 20 或更高版本，执行 `npm ci`。
+2. 执行 `npm run dev`，在 uTools 或 ZTools 开发者工具中加载 `public/plugin.json`。
+3. 执行 `npm run build`，生成的 `dist` 目录供两种宿主共用；发布时使用其中的 `plugin.json`。
+4. 执行 `npm test`，验证日历、天气与宿主兼容行为。
+
+同时存在两种宿主 API 时优先使用 uTools。插件内铺满内容区，在设置中搜索并添加天气城市；普通网页保留居中卡片与浏览器定位。插件天气直连小米接口，网页通过 `/api/weather/` 代理访问。
+
+`public/plugin.json` 中的 `name`、`title`、`version` 为 ZTools 提供插件元信息，原有 uTools 功能和工具声明共用；发布时同步其版本与 `package.json`。宿主提供 `registerTool` 时注册日历工具，缺少该 API 时仍可使用日历界面。
 
 ### 🚀 部署
 

@@ -3,10 +3,11 @@
  * 参考 breezy-weather 项目 ChinaApi.kt 设计
  */
 
-// uTools Electron WebView 不限制 CORS，直接请求小米 API
+import { getPluginApi } from '../shared/plugin-runtime.js'
+
+// ZTools / uTools 插件允许跨域，直接请求小米 API
 // Web 环境通过 /api/weather/ 代理（EdgeOne Edge Function 或 Vite dev proxy）
-const isUtoolsEnv = typeof window !== 'undefined' && !!window.utools
-const BASE_URL = isUtoolsEnv
+const BASE_URL = getPluginApi()
   ? 'https://weatherapi.market.xiaomi.com/wtr-v3/'
   : '/api/weather/'
 const CHINA_APP_KEY = 'weather20151024'

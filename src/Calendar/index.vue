@@ -6,8 +6,10 @@ import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, Use
 import { projectConfig } from '../config';
 import { searchLocations, fetchWeatherData, autoLocateAndFetch, LocationError, WeatherError } from '../services/weather-service.js'
 import { getTempColor } from '../services/weather-models.js'
+import { getPluginApi } from '../shared/plugin-runtime.js'
 
 const props = defineProps(['enterAction', 'isPluginActive']);
+const pluginApi = getPluginApi();
 
 const currentMonth = ref(dayjs());
 const selectedDate = ref(dayjs());
@@ -16,18 +18,18 @@ const showYearPicker = ref(false);
 const showMonthPicker = ref(false);
 const showThemePicker = ref(false);
 const showSettings = ref(false);
-// 统一的存储工具函数，优先使用 uTools dbStorage，降级到 localStorage
+// 统一的存储工具函数，优先使用插件宿主 dbStorage，降级到 localStorage
 const getStorageItem = (key, defaultValue) => {
-  if (window.utools && window.utools.dbStorage) {
-    const value = window.utools.dbStorage.getItem(key);
+  if (pluginApi && pluginApi.dbStorage) {
+    const value = pluginApi.dbStorage.getItem(key);
     return value !== undefined && value !== null ? value : defaultValue;
   }
   return localStorage.getItem(key) || defaultValue;
 };
 
 const setStorageItem = (key, value) => {
-  if (window.utools && window.utools.dbStorage) {
-    window.utools.dbStorage.setItem(key, value);
+  if (pluginApi && pluginApi.dbStorage) {
+    pluginApi.dbStorage.setItem(key, value);
   }
   localStorage.setItem(key, value);
 };
@@ -43,7 +45,7 @@ const showLunarFestivals = ref(getStorageItem('calendar-show-lunar-festivals', '
 const showInternationalFestivals = ref(getStorageItem('calendar-show-international-festivals', 'true') === 'true'); // 国际节日
 const showSolarTerms = ref(getStorageItem('calendar-show-solar-terms', 'true') === 'true'); // 二十四节气
 const showWeather = ref(getStorageItem('calendar-show-weather', 'true') === 'true'); // 天气显示开关
-const isUtools = ref(!!window.utools); // 是否在 uTools 环境
+const isPlugin = !!pluginApi; // 是否在 uTools / ZTools 插件中
 const showFestivalPanel = ref(false); // 节日配置面板展开状态
 
 // 节日弹出卡片状态
@@ -776,8 +778,8 @@ const locationHint = ref('')
 // 天气位置存储辅助函数（多城市：数组格式）
 const getSavedWeatherLocations = () => {
   try {
-    const raw = isUtools.value
-      ? window.utools?.dbStorage?.getItem('calendar-weather-location')
+    const raw = isPlugin
+      ? pluginApi?.dbStorage?.getItem('calendar-weather-location')
       : localStorage.getItem('calendar-weather-location')
     if (!raw) return []
     const parsed = JSON.parse(raw)
@@ -790,8 +792,8 @@ const getSavedWeatherLocations = () => {
 
 const saveWeatherLocations = (list) => {
   const json = JSON.stringify(list || [])
-  if (isUtools.value) {
-    window.utools?.dbStorage?.setItem('calendar-weather-location', json)
+  if (isPlugin) {
+    pluginApi?.dbStorage?.setItem('calendar-weather-location', json)
   } else {
     localStorage.setItem('calendar-weather-location', json)
   }
@@ -800,16 +802,16 @@ const saveWeatherLocations = (list) => {
 // 激活城市 key 存储辅助函数（双环境；空/未保存返回 ''）
 const getSavedActiveKey = () => {
   try {
-    return isUtools.value
-      ? (window.utools?.dbStorage?.getItem('calendar-weather-active-key') || '')
+    return isPlugin
+      ? (pluginApi?.dbStorage?.getItem('calendar-weather-active-key') || '')
       : (localStorage.getItem('calendar-weather-active-key') || '')
   } catch { return '' }
 };
 
 const saveActiveKey = (key) => {
   const value = key || ''
-  if (isUtools.value) {
-    window.utools?.dbStorage?.setItem('calendar-weather-active-key', value)
+  if (isPlugin) {
+    pluginApi?.dbStorage?.setItem('calendar-weather-active-key', value)
   } else {
     localStorage.setItem('calendar-weather-active-key', value)
   }
@@ -929,8 +931,8 @@ const fetchWeather = async () => {
         activeLocationKey.value = locKey(target)
         if (!saved.some(l => locKey(l) === savedActiveKey)) saveActiveKey(activeLocationKey.value)
         syncDisplayWeather()
-      } else if (!isUtools.value) {
-        // 没有已添加城市：网页版自动定位，uTools 环境直接返回（顶部显示"搜索城市以开启天气"提示）
+      } else if (!isPlugin) {
+        // 没有已添加城市：网页版自动定位，插件环境直接返回（顶部显示"搜索城市以开启天气"提示）
         const result = await autoLocateAndFetch()
         const location = result.location
         weatherLocations.value = [{ ...location }]
@@ -1157,7 +1159,7 @@ const removeWeatherLocation = (key) => {
 
 // 网页版定位按钮：自动定位后加入列表（已存在则切换），并设为激活
 const addCurrentLocation = async () => {
-  if (isUtools.value) return;
+  if (isPlugin) return;
   weatherLoading.value = true;
   weatherError.value = '';
   try {
@@ -1343,9 +1345,9 @@ const closePickers = () => {
 
 // 打开外部链接的统一方法
 const openExternalLink = (url) => {
-  if (window.utools && window.utools.shellOpenExternal) {
-    // uTools 环境下使用 shellOpenExternal API
-    window.utools.shellOpenExternal(url);
+  if (pluginApi && pluginApi.shellOpenExternal) {
+    // 插件环境下使用 shellOpenExternal API
+    pluginApi.shellOpenExternal(url);
   } else {
     // Web 环境下使用普通的 window.open
     window.open(url, '_blank');
@@ -1556,8 +1558,8 @@ const selectedDayFestivals = computed(() => {
 // 打开百度百科
 const openBaikeLink = (festivalName) => {
   const url = `https://baike.baidu.com/item/${encodeURIComponent(festivalName)}`;
-  if (window.utools && window.utools.shellOpenExternal) {
-    window.utools.shellOpenExternal(url);
+  if (pluginApi && pluginApi.shellOpenExternal) {
+    pluginApi.shellOpenExternal(url);
   } else {
     window.open(url, '_blank');
   }
@@ -2244,7 +2246,7 @@ watch(activeThemeConfig, () => {
                     placeholder="搜索并添加城市"
                     class="location-input"
                   />
-                  <span v-if="!isUtools" class="location-auto-btn" title="添加定位城市" aria-label="添加定位城市" @click="addCurrentLocation()">
+                  <span v-if="!isPlugin" class="location-auto-btn" title="添加定位城市" aria-label="添加定位城市" @click="addCurrentLocation()">
                     <LocateFixed :size="12" />
                   </span>
                   <div v-if="locationSearchResults.length > 0" class="location-results">

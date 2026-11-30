@@ -12,7 +12,7 @@ body,
 
 /* 网页版背景 - 大屏幕时显示简约优雅的背景 */
 @media (min-width: 1024px) {
-  body:not(.is-utools) {
+  body:not(.is-plugin) {
     background-color: #f8fafc;
     background-image: 
       radial-gradient(at 0% 0%, var(--bg-color, #f8fafc) 0px, transparent 50%),
@@ -48,34 +48,34 @@ body,
   background: var(--scrollbar-thumb-hover, rgba(0, 0, 0, 0.2));
 }
 
-/* uTools WebView 滚动条兼容：显式颜色，宽度与网页版保持一致 */
-.is-utools ::-webkit-scrollbar {
+/* 插件 WebView 滚动条兼容：显式颜色，宽度与网页版保持一致 */
+.is-plugin ::-webkit-scrollbar {
   width: 6px !important;
   height: 6px !important;
 }
 
-.is-utools ::-webkit-scrollbar-track {
+.is-plugin ::-webkit-scrollbar-track {
   background: rgba(0, 0, 0, 0.05) !important;
   border-radius: 3px !important;
 }
 
-.is-utools ::-webkit-scrollbar-thumb {
+.is-plugin ::-webkit-scrollbar-thumb {
   background: rgba(0, 0, 0, 0.2) !important;
   border-radius: 3px !important;
 }
 
-.is-utools ::-webkit-scrollbar-thumb:hover {
+.is-plugin ::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.35) !important;
 }
 
-/* uTools 下同样保持细滚动条：面板与天气卡片再窄一点（4px） */
-.is-utools .almanac-panel::-webkit-scrollbar,
-.is-utools .settings-panel::-webkit-scrollbar,
-.is-utools .weather-card::-webkit-scrollbar {
+/* 插件中面板与天气卡片使用更细的滚动条（4px） */
+.is-plugin .almanac-panel::-webkit-scrollbar,
+.is-plugin .settings-panel::-webkit-scrollbar,
+.is-plugin .weather-card::-webkit-scrollbar {
   width: 4px !important;
 }
 
-.is-utools .weather-hourly-scroll::-webkit-scrollbar {
+.is-plugin .weather-hourly-scroll::-webkit-scrollbar {
   height: 4px !important;
 }
 

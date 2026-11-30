@@ -5,6 +5,7 @@ import {
   searchNextFestival,
   getShichen,
 } from '../shared/calendar-core.js'
+import { getPluginApi } from '../shared/plugin-runtime.js'
 
 // ============================================================
 // 工具注册
@@ -13,21 +14,23 @@ import {
 /**
  * get_date_info — 完整日历信息
  */
-utools.registerTool('get_date_info', getDateInfo)
+const pluginApi = getPluginApi()
+
+pluginApi?.registerTool?.('get_date_info', getDateInfo)
 
 /**
  * get_almanac — 黄历宜忌
  */
-utools.registerTool('get_almanac', getAlmanac)
+pluginApi?.registerTool?.('get_almanac', getAlmanac)
 
 /**
  * get_festivals — 日期范围内的节日
  */
-utools.registerTool('get_festivals', getFestivals)
+pluginApi?.registerTool?.('get_festivals', getFestivals)
 
 /**
  * search_next_festival — 查找下一个指定节日
  */
-utools.registerTool('search_next_festival', searchNextFestival)
+pluginApi?.registerTool?.('search_next_festival', searchNextFestival)
 
-utools.registerTool('get_shichen', getShichen)
+pluginApi?.registerTool?.('get_shichen', getShichen)

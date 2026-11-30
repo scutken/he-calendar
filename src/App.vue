@@ -1,22 +1,22 @@
 <script lang="ts" setup>
 import { onMounted, ref } from 'vue';
 import Calendar from './Calendar/index.vue'
+import { getPluginApi } from './shared/plugin-runtime.js'
 
-const route = ref('calendar')
 const enterAction = ref({})
-const isUtools = ref(false)
+const pluginApi = getPluginApi()
+const isPlugin = !!pluginApi
 const isPluginActive = ref(true)
 
+if (isPlugin) document.body.classList.add('is-plugin')
+
 onMounted(() => {
-  if (window.utools) {
-    isUtools.value = true
-    document.body.classList.add('is-utools')
-    window.utools.onPluginEnter((action) => {
-      route.value = action.code || 'calendar'
+  if (pluginApi) {
+    pluginApi.onPluginEnter?.((action) => {
       enterAction.value = action
       isPluginActive.value = true
     })
-    window.utools.onPluginOut(() => {
+    pluginApi.onPluginOut?.(() => {
       // 退到后台不会卸载 Vue 组件，需要主动暂停天气轮询
       isPluginActive.value = false
     })
@@ -25,7 +25,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="app-container" :class="{ 'is-utools': isUtools }">
+  <div class="app-container" :class="{ 'is-plugin': isPlugin }">
     <Calendar :enterAction="enterAction" :is-plugin-active="isPluginActive"></Calendar>
   </div>
 </template>
@@ -40,7 +40,7 @@ onMounted(() => {
 
 /* 响应式布局 - 大屏幕卡片化 */
 @media (min-width: 1024px) {
-  .app-container:not(.is-utools) {
+  .app-container:not(.is-plugin) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -48,7 +48,7 @@ onMounted(() => {
     box-sizing: border-box;
   }
   
-  .app-container:not(.is-utools) > * {
+  .app-container:not(.is-plugin) > * {
     max-width: 1200px;
     max-height: 800px;
     width: 100%;
@@ -61,7 +61,7 @@ onMounted(() => {
 
 /* 中等屏幕 */
 @media (min-width: 768px) and (max-width: 1023px) {
-  .app-container:not(.is-utools) {
+  .app-container:not(.is-plugin) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -69,7 +69,7 @@ onMounted(() => {
     box-sizing: border-box;
   }
   
-  .app-container:not(.is-utools) > * {
+  .app-container:not(.is-plugin) > * {
     max-width: 95%;
     max-height: 95%;
     border-radius: 12px;
