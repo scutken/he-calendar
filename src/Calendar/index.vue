@@ -4,8 +4,9 @@ import dayjs from 'dayjs';
 import { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } from 'tyme4ts';
 import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X } from 'lucide-vue-next';
 import { projectConfig } from '../config';
-import { searchLocations, fetchWeatherData, autoLocateAndFetch, LocationError, WeatherError } from '../services/weather-service.js'
+import { searchLocations, fetchWeatherData, autoLocateAndFetch, describeWeatherError } from '../services/weather-service.js'
 import { getTempColor } from '../services/weather-models.js'
+import { getUserCaiyunToken, setUserCaiyunToken, getUserAmapKey, setUserAmapKey } from '../services/weather-api.js'
 
 const props = defineProps(['enterAction', 'isPluginActive']);
 
@@ -16,7 +17,7 @@ const showYearPicker = ref(false);
 const showMonthPicker = ref(false);
 const showThemePicker = ref(false);
 const showSettings = ref(false);
-// 统一的存储工具函数，优先使用 uTools dbStorage，降级到 localStorage
+// 统一的存储工具函数：uTools 下只写 dbStorage（随账号同步），网页端只写 localStorage
 const getStorageItem = (key, defaultValue) => {
   if (window.utools && window.utools.dbStorage) {
     const value = window.utools.dbStorage.getItem(key);
@@ -28,6 +29,7 @@ const getStorageItem = (key, defaultValue) => {
 const setStorageItem = (key, value) => {
   if (window.utools && window.utools.dbStorage) {
     window.utools.dbStorage.setItem(key, value);
+    return;
   }
   localStorage.setItem(key, value);
 };
@@ -485,10 +487,12 @@ const applyTheme = () => {
     panelBg = '#1e1e1e';
     secondaryText = '#9ca3af';
     root.style.setProperty('--scrollbar-thumb', 'rgba(255,255,255,0.2)');
+    root.style.setProperty('--error-color', '#f87171');
   } else {
     root.style.setProperty('--header-bg', '#ffffff');
     root.style.setProperty('--cell-bg', '#ffffff');
     root.style.setProperty('--scrollbar-thumb', 'rgba(0,0,0,0.1)');
+    root.style.setProperty('--error-color', '#dc2626');
   }
 
   root.style.setProperty('--text-color', textColor);
@@ -732,11 +736,10 @@ const toggleWeather = () => {
   showWeather.value = !showWeather.value;
   setStorageItem('calendar-show-weather', showWeather.value.toString());
   if (showWeather.value) {
+    // 首次开启天气时提示数据来源与外传内容
+    if (!weatherNoticeAck.value) weatherNoticeVisible.value = true;
     if (!weatherData.value) loadWeather();
     else refreshStaleWeather();
-    startWeatherAutoRefresh();
-  } else {
-    stopWeatherAutoRefresh();
   }
 };
 
@@ -749,13 +752,25 @@ const weatherPending = ref({})          // { [locKey]: true } 正在拉取
 const weatherUpdatedAt = ref({})        // { [locKey]: 时间戳 } 最近一次成功时间
 const activeLocationKey = ref('')       // 当前选中城市 key
 const weatherLoading = ref(false)       // 全局加载（首次定位）
-const weatherError = ref('')            // 全局错误（仅无数据时的定位/首屏失败）
+const weatherError = ref('')            // 全局错误（首屏定位/首次加载失败）
+const locationError = ref('')          // 定位类错误（手动定位失败等，始终可见）
+const weatherNextRetryAt = ref({})     // { [locKey]: 时间戳 } 失败后的冷却时间，避免频繁重试
+const weatherNoticeVisible = ref(false) // 首次开启天气时的数据来源说明
+const weatherNoticeAck = ref(getStorageItem('calendar-weather-notice-ack', 'false') === 'true')
+const caiyunTokenInput = ref(getUserCaiyunToken())
+const amapKeyInput = ref(getUserAmapKey())
+const apiHint = ref('')
+
+// 数据来源说明（界面标注 + 首次提示文案保持一致）
+const WEATHER_SOURCE_LABEL = '彩云天气'
+const WEATHER_SOURCE_DOMAIN = 'api.caiyunapp.com'
+const GEO_SOURCE_LABEL = '高德地图'
+const GEO_SOURCE_DOMAIN = 'restapi.amap.com'
 
 // 显示层：切换城市时等新数据就绪再替换，避免卡片内容闪一下旧城市名字
 const displayWeatherKey = ref('')       // 当前实际显示在卡片/摘要中的城市 key
 const displayWeatherData = ref(null)
 
-let weatherTimer = null;
 const showWeatherCard = ref(false);
 let weatherCardTimer = null;
 
@@ -773,12 +788,16 @@ const activeWeatherError = computed(() => weatherErrors.value[activeLocationKey.
 const weatherLimitReached = computed(() => weatherLocations.value.length >= MAX_WEATHER_CITIES)
 const locationHint = ref('')
 
+// 当前城市的最近更新时间（用于卡片底部标注数据时效）
+const weatherUpdatedText = computed(() => {
+  const ts = weatherUpdatedAt.value[activeLocationKey.value]
+  return ts ? dayjs(ts).format('HH:mm') : ''
+})
+
 // 天气位置存储辅助函数（多城市：数组格式）
 const getSavedWeatherLocations = () => {
   try {
-    const raw = isUtools.value
-      ? window.utools?.dbStorage?.getItem('calendar-weather-location')
-      : localStorage.getItem('calendar-weather-location')
+    const raw = getStorageItem('calendar-weather-location', '')
     if (!raw) return []
     const parsed = JSON.parse(raw)
     // 兼容旧格式：单个对象自动升级为数组
@@ -789,30 +808,18 @@ const getSavedWeatherLocations = () => {
 };
 
 const saveWeatherLocations = (list) => {
-  const json = JSON.stringify(list || [])
-  if (isUtools.value) {
-    window.utools?.dbStorage?.setItem('calendar-weather-location', json)
-  } else {
-    localStorage.setItem('calendar-weather-location', json)
-  }
+  setStorageItem('calendar-weather-location', JSON.stringify(list || []))
 };
 
-// 激活城市 key 存储辅助函数（双环境；空/未保存返回 ''）
+// 激活城市 key 存储辅助函数（空/未保存返回 ''）
 const getSavedActiveKey = () => {
   try {
-    return isUtools.value
-      ? (window.utools?.dbStorage?.getItem('calendar-weather-active-key') || '')
-      : (localStorage.getItem('calendar-weather-active-key') || '')
+    return getStorageItem('calendar-weather-active-key', '') || ''
   } catch { return '' }
 };
 
 const saveActiveKey = (key) => {
-  const value = key || ''
-  if (isUtools.value) {
-    window.utools?.dbStorage?.setItem('calendar-weather-active-key', value)
-  } else {
-    localStorage.setItem('calendar-weather-active-key', value)
-  }
+  setStorageItem('calendar-weather-active-key', key || '')
 };
 
 const startHideWeatherCard = () => {
@@ -862,7 +869,10 @@ const mapWeatherData = (data) => ({
   windSpeed: data.current?.windSpeed,
   windDir: data.current?.windDir,
   icon: data.current?.icon,
+  aqi: data.current?.aqi,
   locationName: data.locationName,
+  sunRise: data.daily?.[0]?.sunRise || '',
+  sunSet: data.daily?.[0]?.sunSet || '',
   forecast: data.daily?.slice(1, 4).map(d => ({
     date: d.date,
     maxTemp: d.maxTemp,
@@ -880,6 +890,11 @@ const mapWeatherData = (data) => ({
 
 // 单城市请求去重：并发切换/刷新同一城市只发一次请求
 const weatherInFlight = new Map()
+
+// 天气数据有效期（毫秒）：超过后按需刷新
+const WEATHER_TTL = 10 * 60 * 1000
+// 失败后的冷却时间（毫秒），避免短时间内反复打第三方接口
+const WEATHER_RETRY_COOLDOWN = 60 * 1000
 
 const patchMap = (target, key, value) => {
   const next = { ...target.value }
@@ -902,7 +917,9 @@ const fetchWeatherFor = (location) => {
       return mapped
     })
     .catch(err => {
-      patchMap(weatherErrors, key, err instanceof LocationError ? '定位失败' : '天气获取失败')
+      // 按失败原因给出可操作的提示，并进入冷却期，避免反复请求第三方接口
+      patchMap(weatherErrors, key, describeWeatherError(err))
+      patchMap(weatherNextRetryAt, key, Date.now() + WEATHER_RETRY_COOLDOWN)
       throw err
     })
     .finally(() => {
@@ -954,59 +971,38 @@ const fetchWeather = async () => {
     }
   } catch (err) {
     console.warn('获取天气失败:', err)
-    weatherError.value = err instanceof LocationError ? '定位失败' : '获取天气失败'
+    weatherError.value = describeWeatherError(err)
   } finally {
     weatherLoading.value = false;
   }
 };
 
-// 预热其余城市，切换时直接命中缓存不再等待
-const prefetchOtherWeather = async () => {
-  if (!showWeather.value) return;
-  const missing = weatherLocations.value.filter(loc => !weatherDataMap.value[locKey(loc)])
-  if (missing.length === 0) return
-  await Promise.allSettled(missing.map(loc => fetchWeatherFor(loc)))
-}
-
-// 只刷新过期数据，避免每次打开插件都打一遍接口
-const WEATHER_TTL = 10 * 60 * 1000
+// 只刷新过期数据：插件激活、切换城市或手动重试时按需拉取当前城市
 const refreshStaleWeather = async () => {
   if (!showWeather.value) return;
-  const now = Date.now()
-  const stale = weatherLocations.value.filter(loc => now - (weatherUpdatedAt.value[locKey(loc)] || 0) > WEATHER_TTL)
-  if (stale.length === 0) return
-  await Promise.allSettled(stale.map(loc => fetchWeatherFor(loc)))
-}
+  const target = activeLocation.value;
+  if (!target) return;
+  const key = locKey(target);
+  const now = Date.now();
+  // 冷却期内不再请求
+  if (now < (weatherNextRetryAt.value[key] || 0)) return;
+  // 仍有新鲜数据则不重复请求
+  if (weatherDataMap.value[key] && now - (weatherUpdatedAt.value[key] || 0) <= WEATHER_TTL) return;
+  try {
+    await fetchWeatherFor(target);
+  } catch { /* 错误已记录在 weatherErrors */ }
+};
 
-// 首次加载 + 后台预热，天气开关重新打开时复用
+// 首次加载：只拉当前激活城市，其余城市在切换时再取，避免一次性请求过多
 const loadWeather = async () => {
   await fetchWeather()
-  prefetchOtherWeather()
-}
-
-const stopWeatherAutoRefresh = () => {
-  if (weatherTimer) {
-    clearInterval(weatherTimer);
-    weatherTimer = null;
-  }
-};
-
-// 定时轮询：刷新所有已添加城市的天气
-const refreshAllWeather = async () => {
-  if (weatherLocations.value.length === 0) return;
-  await Promise.allSettled(weatherLocations.value.map(loc => fetchWeatherFor(loc)));
-};
-
-const startWeatherAutoRefresh = () => {
-  stopWeatherAutoRefresh();
-  if (!showWeather.value || props.isPluginActive === false) return;
-  weatherTimer = setInterval(refreshAllWeather, 30 * 60 * 1000);
 };
 
 // 天气位置搜索
 const locationSearchQuery = ref('');
 const locationSearchResults = ref([]);
 const locationSearching = ref(false);
+const locationSearchError = ref('');
 const locationInputFocused = ref(false);
 let locationSearchTimer = null;
 let locationSearchRequestId = 0;
@@ -1038,6 +1034,7 @@ const searchLocation = (query) => {
   }
   locationSearchTimer = setTimeout(async () => {
     locationSearching.value = true;
+    locationSearchError.value = '';
     try {
       const results = await searchLocations(query)
       if (requestId !== locationSearchRequestId) return;
@@ -1049,7 +1046,10 @@ const searchLocation = (query) => {
         lon: item.lon
       }))
     } catch (e) {
-      if (requestId === locationSearchRequestId) locationSearchResults.value = [];
+      if (requestId === locationSearchRequestId) {
+        locationSearchResults.value = [];
+        locationSearchError.value = describeWeatherError(e);
+      }
     } finally {
       if (requestId === locationSearchRequestId) locationSearching.value = false;
     }
@@ -1095,6 +1095,11 @@ const switchWeatherCity = async (key) => {
   if (weatherDataMap.value[key]) {
     displayWeatherKey.value = key
     displayWeatherData.value = weatherDataMap.value[key]
+    // 已有缓存先展示，过期则在后台按需刷新
+    if (Date.now() - (weatherUpdatedAt.value[key] || 0) > WEATHER_TTL) {
+      const stale = weatherLocations.value.find(l => locKey(l) === key)
+      if (stale) fetchWeatherFor(stale).catch(() => {})
+    }
     return
   }
 
@@ -1160,6 +1165,7 @@ const addCurrentLocation = async () => {
   if (isUtools.value) return;
   weatherLoading.value = true;
   weatherError.value = '';
+  locationError.value = '';
   try {
     const result = await autoLocateAndFetch()
     const location = result.location
@@ -1177,16 +1183,55 @@ const addCurrentLocation = async () => {
     await switchWeatherCity(key);
   } catch (err) {
     console.warn('定位失败:', err)
-    weatherError.value = '定位失败'
+    // 定位失败必须让用户看见：写入 locationError（不受是否有天气数据影响）
+    locationError.value = '定位失败，请检查浏览器定位权限后重试'
   } finally {
     weatherLoading.value = false;
   }
+};
+
+// 天气区错误提示的统一点击重试：定位类错误重试定位，其余重新拉取天气
+const handleWeatherRetry = () => {
+  if (locationError.value) {
+    addCurrentLocation()
+    return
+  }
+  weatherError.value = ''
+  fetchWeather()
 };
 
 const clearLocationSearch = () => {
   cancelPendingLocationSearch();
   locationSearchQuery.value = '';
   locationSearchResults.value = [];
+  locationSearchError.value = '';
+};
+
+// 关闭数据来源说明弹窗（只提示一次）
+const dismissWeatherNotice = () => {
+  weatherNoticeVisible.value = false;
+  if (!weatherNoticeAck.value) {
+    weatherNoticeAck.value = true;
+    setStorageItem('calendar-weather-notice-ack', 'true');
+  }
+};
+
+// 保存用户自填的接口凭据（仅保存在本机，不进入同步数据库）
+const saveApiKeys = () => {
+  setUserCaiyunToken(caiyunTokenInput.value);
+  setUserAmapKey(amapKeyInput.value);
+  apiHint.value = '已保存，下次请求将使用你的凭据';
+  // 清空冷却，让新凭据立即生效
+  weatherNextRetryAt.value = {};
+  retryActiveCity();
+};
+
+// 清除用户自填的接口凭据，回退到插件内置服务
+const clearApiKeys = () => {
+  caiyunTokenInput.value = '';
+  amapKeyInput.value = '';
+  saveApiKeys();
+  apiHint.value = '已清除，将使用插件内置服务';
 };
 
 // ===== 城市排序（拖动 / 键盘）=====
@@ -1862,14 +1907,10 @@ watch([isDarkMode, activeThemeConfig], () => {
 }, { deep: true });
 
 watch(() => props.isPluginActive, (active) => {
-  if (active) {
-    if (showWeather.value) {
-      if (!weatherData.value) loadWeather();
-      else refreshStaleWeather();
-      startWeatherAutoRefresh();
-    }
-  } else {
-    stopWeatherAutoRefresh();
+  // 插件重新激活时按需刷新当前城市（不再做定时轮询）
+  if (active && showWeather.value) {
+    if (!weatherData.value) loadWeather();
+    else refreshStaleWeather();
   }
 });
 
@@ -1905,15 +1946,14 @@ onMounted(() => {
     // 初始化天气显示层，确保与激活 key 同步，避免初始闪烁
     displayWeatherKey.value = activeLocationKey.value;
     displayWeatherData.value = weatherDataMap.value[activeLocationKey.value] || null;
-    // 每30分钟刷新一次所有城市天气（插件未激活时自动暂停）
-    startWeatherAutoRefresh();
+    // 首次使用天气时展示数据来源与外传说明
+    if (!weatherNoticeAck.value) weatherNoticeVisible.value = true;
   }
 });
 
 onUnmounted(() => {
   window.removeEventListener('click', handleGlobalClick);
   darkModeMediaQuery.removeEventListener('change', handleSystemThemeChange);
-  stopWeatherAutoRefresh();
   onCityDragEnd();
   cancelHideWeatherCard();
   cancelPendingLocationSearch();
@@ -1999,6 +2039,21 @@ watch(activeThemeConfig, () => {
                     <span class="detail-label">风速</span>
                     <span class="detail-value">{{ displayWeatherData.windSpeed }}km/h</span>
                   </div>
+                  <div v-if="displayWeatherData.aqi" class="detail-cell">
+                    <span class="detail-label">空气</span>
+                    <span class="detail-value">AQI {{ displayWeatherData.aqi }}</span>
+                  </div>
+                </div>
+                <!-- 日出日落 -->
+                <div v-if="displayWeatherData.sunRise || displayWeatherData.sunSet" class="weather-card-sun">
+                  <div v-if="displayWeatherData.sunRise" class="detail-cell">
+                    <span class="detail-label">🌅 日出</span>
+                    <span class="detail-value">{{ displayWeatherData.sunRise }}</span>
+                  </div>
+                  <div v-if="displayWeatherData.sunSet" class="detail-cell">
+                    <span class="detail-label">🌇 日落</span>
+                    <span class="detail-value">{{ displayWeatherData.sunSet }}</span>
+                  </div>
                 </div>
                 <div v-if="displayWeatherData.locationName && weatherLocations.length <= 1" class="weather-card-location">
                   📍 {{ displayWeatherData.locationName }}
@@ -2027,6 +2082,10 @@ watch(activeThemeConfig, () => {
                   </span>
                 </div>
               </div>
+              <!-- 数据来源与更新时间 -->
+              <div class="weather-card-source">
+                数据来源：{{ WEATHER_SOURCE_LABEL }}<span v-if="weatherUpdatedText"> · 更新于 {{ weatherUpdatedText }}</span>
+              </div>
             </div>
             <!-- 无数据（切换中/删除后）：轻量占位，保持卡片结构不跳动 -->
             <div v-else class="weather-card-body weather-card-placeholder">
@@ -2034,17 +2093,17 @@ watch(activeThemeConfig, () => {
             </div>
           </div>
         </div>
-        <!-- 天气加载失败 -->
-        <div v-else-if="showWeather && weatherError" class="weather-brief weather-brief-error"
-             @click="fetchWeather">
-          <span class="weather-brief-icon">⚠️</span>
-          <span class="weather-brief-desc">{{ weatherError }}</span>
-          <span class="weather-brief-retry">点击重试</span>
-        </div>
         <div v-else-if="showWeather && !weatherLoading" class="weather-brief weather-brief-hint"
              @click="toggleSettings">
           <span class="weather-brief-icon">🌤️</span>
           <span class="weather-brief-desc">搜索城市以开启天气</span>
+        </div>
+        <!-- 天气 / 定位异常提示：独立于「是否有数据显示」，保证失败时始终可见 -->
+        <div v-if="showWeather && (locationError || weatherError)" class="weather-brief weather-brief-error"
+             @click="handleWeatherRetry">
+          <span class="weather-brief-icon">⚠️</span>
+          <span class="weather-brief-desc">{{ locationError || weatherError }}</span>
+          <span class="weather-brief-retry">点击重试</span>
         </div>
         
         <!-- Year Picker Dropdown -->
@@ -2074,12 +2133,13 @@ watch(activeThemeConfig, () => {
         </div>
       </div>
       <div class="actions">
-        <button @click="prevMonth" class="icon-btn"><ChevronLeft :size="20" /></button>
+        <button @click="prevMonth" class="icon-btn" title="上个月" aria-label="上个月"><ChevronLeft :size="20" /></button>
         <button @click="goToday" class="text-btn">今天</button>
-        <button @click="nextMonth" class="icon-btn"><ChevronRight :size="20" /></button>
+        <button @click="nextMonth" class="icon-btn" title="下个月" aria-label="下个月"><ChevronRight :size="20" /></button>
         
         <div class="festival-list-wrapper">
-          <button @click.stop="toggleFestivalList" class="icon-btn" :class="{ active: showFestivalList }">
+          <button @click.stop="toggleFestivalList" class="icon-btn" :class="{ active: showFestivalList }"
+                  title="节日倒数" aria-label="节日倒数">
             <CalendarDays :size="20" />
           </button>
           
@@ -2119,7 +2179,8 @@ watch(activeThemeConfig, () => {
         </div>
         
         <div class="theme-picker">
-          <button @click.stop="toggleThemePicker" class="icon-btn theme-trigger" :class="{ active: showThemePicker }">
+          <button @click.stop="toggleThemePicker" class="icon-btn theme-trigger" :class="{ active: showThemePicker }"
+                  title="主题与配色" aria-label="主题与配色">
             <Palette :size="20" class="theme-icon" />
           </button>
           <div v-if="showThemePicker" class="theme-options shadow-lg" @click.stop>
@@ -2169,7 +2230,8 @@ watch(activeThemeConfig, () => {
         </div>
 
         <div class="settings-wrapper">
-          <button @click.stop="toggleSettings" class="icon-btn" :class="{ active: showSettings }">
+          <button @click.stop="toggleSettings" class="icon-btn" :class="{ active: showSettings }"
+                  title="设置" aria-label="设置">
             <Settings :size="20" />
           </button>
           
@@ -2262,6 +2324,11 @@ watch(activeThemeConfig, () => {
                     <div class="location-result-item location-searching">搜索中...</div>
                   </div>
                 </div>
+                <!-- 定位失败提示：就地展示，避免用户看不到任何反馈 -->
+                <p v-if="locationError" class="location-error">
+                  <span class="location-error-text">⚠️ {{ locationError }}</span>
+                  <button type="button" class="location-error-retry" @click="handleWeatherRetry">重试</button>
+                </p>
                 <!-- 已添加城市列表（可拖动排序） -->
                 <div
                   v-if="weatherLocations.length > 0"
@@ -2309,8 +2376,44 @@ watch(activeThemeConfig, () => {
                     </button>
                   </div>
                 </div>
+                <p v-if="locationSearchError" class="location-error">
+                  <span class="location-error-text">⚠️ {{ locationSearchError }}</span>
+                </p>
                 <p v-if="weatherLimitReached || locationHint" class="city-list-hint">
                   {{ locationHint || `最多添加 ${MAX_WEATHER_CITIES} 个城市` }}
+                </p>
+
+                <!-- 接口凭据：留空则使用插件内置服务 -->
+                <div class="weather-api-settings">
+                  <div class="api-settings-title">接口设置</div>
+                  <input
+                    type="text"
+                    v-model="caiyunTokenInput"
+                    class="api-key-input"
+                    placeholder="彩云天气 token（留空使用内置服务）"
+                    aria-label="彩云天气 token"
+                  />
+                  <input
+                    type="text"
+                    v-model="amapKeyInput"
+                    class="api-key-input"
+                    placeholder="高德 Web 服务 key（留空使用内置服务）"
+                    aria-label="高德 Web 服务 key"
+                  />
+                  <div class="api-settings-actions">
+                    <button type="button" class="api-save-btn" @click="saveApiKeys">保存</button>
+                    <button type="button" class="api-clear-btn" @click="clearApiKeys">清除</button>
+                  </div>
+                  <p class="api-settings-hint">
+                    填写自己的凭据可避免与他人共用额度；凭据只保存在本机，不会同步到账号。
+                    <span v-if="apiHint" class="api-settings-saved">{{ apiHint }}</span>
+                  </p>
+                </div>
+
+                <!-- 数据来源说明 -->
+                <p class="weather-source-note">
+                  天气数据来自 {{ WEATHER_SOURCE_LABEL }}（{{ WEATHER_SOURCE_DOMAIN }}），城市搜索来自
+                  {{ GEO_SOURCE_LABEL }}（{{ GEO_SOURCE_DOMAIN }}）。你选择的城市名称与经纬度会发送给上述服务。
                 </p>
               </div>
             </div>
@@ -2334,6 +2437,17 @@ watch(activeThemeConfig, () => {
                 <div class="about-item">
                   <User :size="14" class="about-icon" />
                   <span>作者: {{ projectConfig.author }}</span>
+                </div>
+                <div class="about-item">
+                  <CloudSun :size="14" class="about-icon" />
+                  <span>天气数据: {{ WEATHER_SOURCE_LABEL }}（{{ WEATHER_SOURCE_DOMAIN }}）</span>
+                </div>
+                <div class="about-item">
+                  <Search :size="14" class="about-icon" />
+                  <span>城市搜索: {{ GEO_SOURCE_LABEL }}（{{ GEO_SOURCE_DOMAIN }}）</span>
+                </div>
+                <div class="about-item about-item-note">
+                  <span>城市名称与经纬度会发送至上述服务，仅用于返回天气与搜索结果。</span>
                 </div>
               </div>
             </div>
@@ -2506,6 +2620,25 @@ watch(activeThemeConfig, () => {
         </button>
       </div>
     </Teleport>
+
+    <!-- 首次开启天气时的数据来源说明 -->
+    <div v-if="weatherNoticeVisible" class="weather-notice-mask" @click.self="dismissWeatherNotice">
+      <div class="weather-notice">
+        <div class="weather-notice-title">天气数据说明</div>
+        <p>
+          天气数据来自 <b>{{ WEATHER_SOURCE_LABEL }}</b>（{{ WEATHER_SOURCE_DOMAIN }}），
+          城市搜索来自 <b>{{ GEO_SOURCE_LABEL }}</b>（{{ GEO_SOURCE_DOMAIN }}）。
+        </p>
+        <p>
+          你搜索或选择的城市名称与经纬度会发送给上述服务，仅用于返回天气与搜索结果；
+          插件不会收集、上传其他信息。
+        </p>
+        <p class="weather-notice-tip">
+          内置服务有调用额度限制；如需更高额度，可在设置中填写自己的 token / key（仅保存在本机）。
+        </p>
+        <button type="button" class="weather-notice-btn" @click="dismissWeatherNotice">知道了</button>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -2583,7 +2716,7 @@ watch(activeThemeConfig, () => {
 
 .year-picker {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, auto);
   gap: 4px;
   padding: 8px;
   overflow: hidden;
@@ -2591,19 +2724,20 @@ watch(activeThemeConfig, () => {
 
 .month-picker {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, auto);
   gap: 4px;
   padding: 8px;
 }
 
 .picker-item {
-  padding: 8px 12px;
+  padding: 8px 10px;
   text-align: center;
   cursor: pointer;
   border-radius: 6px;
   transition: all 0.2s;
   font-size: 0.9rem;
   color: var(--text-color);
+  white-space: nowrap;
 }
 
 .picker-item:hover {
@@ -3668,6 +3802,24 @@ watch(activeThemeConfig, () => {
   font-size: 0.75rem;
 }
 
+/* 天气 / 定位异常提示 */
+.weather-brief-error {
+  cursor: pointer;
+  color: var(--error-color);
+}
+
+.weather-brief-error .weather-brief-desc,
+.weather-brief-error .weather-brief-icon {
+  color: var(--error-color);
+}
+
+.weather-brief-retry {
+  color: var(--error-color);
+  text-decoration: underline;
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
 /* 悬停详情卡片 */
 .weather-card {
   position: absolute;
@@ -3959,6 +4111,36 @@ watch(activeThemeConfig, () => {
   padding: 2px 0;
 }
 
+/* 定位失败提示（设置面板内就地展示） */
+.location-error {
+  margin: 6px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.68rem;
+  color: var(--error-color);
+  line-height: 1.4;
+}
+
+.location-error-text {
+  flex: 1;
+}
+
+.location-error-retry {
+  flex-shrink: 0;
+  border: 1px solid var(--error-color);
+  background: none;
+  color: var(--error-color);
+  border-radius: 4px;
+  font-size: 0.65rem;
+  padding: 1px 6px;
+  cursor: pointer;
+}
+
+.location-error-retry:hover {
+  background: var(--hover-bg);
+}
+
 .weather-card-current {
   padding-bottom: 12px;
   border-bottom: 1px solid var(--almanac-line);
@@ -3997,6 +4179,13 @@ watch(activeThemeConfig, () => {
 .weather-card-detail {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.weather-card-sun {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -4309,6 +4498,145 @@ watch(activeThemeConfig, () => {
   .weather-city-tab-dot {
     animation: none;
   }
+}
+
+/* 天气卡片：数据来源与更新时间 */
+.weather-card-source {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--almanac-soft-line, var(--border-color));
+  font-size: 0.62rem;
+  color: var(--secondary-text);
+  text-align: right;
+}
+
+/* 接口设置（可选凭据） */
+.weather-api-settings {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.api-settings-title {
+  font-size: 0.7rem;
+  color: var(--text-color);
+  margin-bottom: 6px;
+}
+
+.api-key-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 6px;
+  padding: 5px 7px;
+  font-size: 0.7rem;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: var(--bg-color);
+  color: var(--text-color);
+}
+
+.api-key-input:focus {
+  outline: none;
+  border-color: var(--accent-color);
+}
+
+.api-settings-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.api-save-btn,
+.api-clear-btn {
+  flex: 1;
+  padding: 4px 0;
+  font-size: 0.68rem;
+  border-radius: 5px;
+  border: 1px solid var(--accent-color);
+  background: none;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+.api-clear-btn {
+  border-color: var(--border-color);
+  color: var(--secondary-text);
+}
+
+.api-settings-hint {
+  margin: 6px 0 0;
+  font-size: 0.62rem;
+  line-height: 1.5;
+  color: var(--secondary-text);
+}
+
+.api-settings-saved {
+  color: var(--accent-color);
+  margin-left: 4px;
+}
+
+.weather-source-note {
+  margin: 8px 0 0;
+  font-size: 0.62rem;
+  line-height: 1.5;
+  color: var(--secondary-text);
+}
+
+.about-item-note {
+  align-items: flex-start;
+  font-size: 0.65rem;
+  line-height: 1.5;
+  color: var(--secondary-text);
+}
+
+/* 首次开启天气时的数据来源说明 */
+.weather-notice-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 1000;
+}
+
+.weather-notice {
+  width: 100%;
+  max-width: 420px;
+  background: var(--panel-bg);
+  color: var(--text-color);
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: var(--almanac-shadow-color, rgba(0, 0, 0, 0.25));
+}
+
+.weather-notice-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.weather-notice p {
+  margin: 0 0 8px;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--secondary-text);
+}
+
+.weather-notice-tip {
+  font-size: 0.7rem !important;
+}
+
+.weather-notice-btn {
+  margin-top: 8px;
+  width: 100%;
+  padding: 7px 0;
+  border-radius: 6px;
+  border: none;
+  background: var(--accent-color);
+  color: var(--on-primary, #ffffff);
+  font-size: 0.78rem;
+  cursor: pointer;
 }
 </style>
 

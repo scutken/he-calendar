@@ -1,95 +1,168 @@
 /**
- * 小米天气 API 接口封装
- * 参考 breezy-weather 项目 ChinaApi.kt 设计
+ * 天气 / 城市搜索 API 封装
+ *
+ * 数据源：
+ * - 天气：彩云天气（api.caiyunapp.com）
+ * - 城市搜索 / 逆地理：高德地图 Web 服务（restapi.amap.com）
+ *
+ * 所有请求统一走自建代理（EdgeOne Edge Function / Vite dev middleware），
+ * 密钥只保存在服务端，不下发到前端包。
+ * 用户可在设置中填写自己的 token / key，通过请求头透传给代理，仅保存在本机。
  */
 
-// uTools Electron WebView 不限制 CORS，直接请求小米 API
-// Web 环境通过 /api/weather/ 代理（EdgeOne Edge Function 或 Vite dev proxy）
 const isUtoolsEnv = typeof window !== 'undefined' && !!window.utools
-const BASE_URL = isUtoolsEnv
-  ? 'https://weatherapi.market.xiaomi.com/wtr-v3/'
-  : '/api/weather/'
-const CHINA_APP_KEY = 'weather20151024'
-const CHINA_SIGN = 'zUFJoAR2ZVrDy1vF3D07'
+
+/** 代理地址：uTools 里是本地页面，必须用绝对地址；网页端用同源相对地址 */
+const API_BASE = isUtoolsEnv ? 'https://cal.heshe.tech/api' : '/api'
 
 /** 请求超时时间（毫秒） */
 const REQUEST_TIMEOUT = 15000
 
+/** 用户自填凭据的本地存储键（只存本机，不写入同步数据库） */
+const TOKEN_STORAGE_KEY = 'calendar-caiyun-token'
+const AMAP_STORAGE_KEY = 'calendar-amap-key'
+
 /**
- * 统一请求方法，附带超时控制
- * @param {string} url - 请求地址
- * @returns {Promise<any>} 响应 JSON 数据
+ * 接口错误，code 用于上层给出可操作的提示
  */
-async function request(url) {
+export class ApiError extends Error {
+  /**
+   * @param {string} message
+   * @param {'TIMEOUT'|'NETWORK'|'RATE_LIMITED'|'QUOTA'|'INVALID_KEY'|'UPSTREAM'} code
+   * @param {number} [status]
+   */
+  constructor(message, code = 'UPSTREAM', status = 0) {
+    super(message)
+    this.name = 'ApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+const readLocal = (key) => {
+  try {
+    return localStorage.getItem(key) || ''
+  } catch {
+    return ''
+  }
+}
+
+const writeLocal = (key, value) => {
+  try {
+    if (value) localStorage.setItem(key, value)
+    else localStorage.removeItem(key)
+  } catch {
+    /* 隐私模式等场景下忽略 */
+  }
+}
+
+export const getUserCaiyunToken = () => readLocal(TOKEN_STORAGE_KEY)
+export const setUserCaiyunToken = (value) => writeLocal(TOKEN_STORAGE_KEY, String(value || '').trim())
+export const getUserAmapKey = () => readLocal(AMAP_STORAGE_KEY)
+export const setUserAmapKey = (value) => writeLocal(AMAP_STORAGE_KEY, String(value || '').trim())
+
+const buildHeaders = () => {
+  const headers = { Accept: 'application/json' }
+  const token = getUserCaiyunToken()
+  if (token) headers['X-Caiyun-Token'] = token
+  const amapKey = getUserAmapKey()
+  if (amapKey) headers['X-Amap-Key'] = amapKey
+  return headers
+}
+
+/**
+ * 根据 HTTP 状态与响应体判断错误类型
+ * @param {number} status
+ * @param {any} payload
+ * @returns {ApiError}
+ */
+const classifyError = (status, payload) => {
+  const text = String(payload?.error || payload?.info || payload?.message || '')
+
+  if (status === 429 || /rate\s*limit|too\s*many|frequen/i.test(text)) {
+    return new ApiError('请求过于频繁，请稍后重试', 'RATE_LIMITED', status)
+  }
+  if (/quota|exceed|daily\s*limit|额度/i.test(text)) {
+    return new ApiError('今日额度已用完', 'QUOTA', status)
+  }
+  if (/not\s*configured/i.test(text)) {
+    return new ApiError('接口服务未配置，请稍后再试', 'UPSTREAM', status)
+  }
+  if (/token|invalid.*key|INVALID_USER_KEY|INVALID_USER_SCODE/i.test(text)) {
+    return new ApiError('接口密钥无效', 'INVALID_KEY', status)
+  }
+  return new ApiError(text || `接口返回异常（HTTP ${status}）`, 'UPSTREAM', status)
+}
+
+/**
+ * 统一请求方法，附带超时与错误分类
+ * @param {string} path - 以 / 开头的代理路径
+ * @returns {Promise<any>}
+ */
+async function request(path) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
 
   try {
-    const response = await fetch(url, { signal: controller.signal })
+    const response = await fetch(`${API_BASE}${path}`, {
+      headers: buildHeaders(),
+      signal: controller.signal
+    })
+
+    let payload = null
+    try {
+      payload = await response.json()
+    } catch {
+      /* 非 JSON 响应，交给下面按状态码处理 */
+    }
 
     if (!response.ok) {
-      throw new Error(`天气API请求失败: HTTP ${response.status}`)
+      throw classifyError(response.status, payload)
     }
 
-    return await response.json()
+    // 彩云成功返回 status: "ok"，高德成功返回 status: "1"
+    const status = payload?.status
+    if (status !== undefined && status !== 'ok' && status !== '1') {
+      throw classifyError(response.status, payload)
+    }
+
+    return payload
   } catch (error) {
+    if (error instanceof ApiError) throw error
     if (error.name === 'AbortError') {
-      throw new Error('天气API请求超时')
+      throw new ApiError('请求超时，请稍后重试', 'TIMEOUT')
     }
-    if (error.message.startsWith('天气API')) {
-      throw error
-    }
-    throw new Error(`天气API网络错误: ${error.message}`)
+    throw new ApiError('网络异常，请检查网络后重试', 'NETWORK')
   } finally {
     clearTimeout(timeoutId)
   }
 }
 
 /**
- * 城市搜索
- * @param {string} name - 城市名称关键词
- * @param {string} [locale='zh_cn'] - 语言区域
- * @returns {Promise<Array>} ChinaLocationResult[] 原始API响应
+ * 城市搜索（高德输入提示）
+ * @param {string} name - 城市 / 区县 / 乡镇关键词
+ * @returns {Promise<Array>} 高德 inputtips 原始 tips
  */
-export async function searchCity(name, locale = 'zh_cn') {
-  const url = `${BASE_URL}location/city/search?name=${encodeURIComponent(name)}&locale=${locale}`
-  return await request(url)
+export async function searchCity(name) {
+  return await request(`/geo/search?q=${encodeURIComponent(name)}`)
 }
 
 /**
- * 反向地理编码（经纬度 → 城市信息）
- * @param {number} lat - 纬度
- * @param {number} lon - 经度
- * @param {string} [locale='zh_cn'] - 语言区域
- * @returns {Promise<Array>} ChinaLocationResult[] 原始API响应
+ * 逆地理编码（高德）
+ * @param {number} lat
+ * @param {number} lon
+ * @returns {Promise<object>} 高德 regeo 原始响应
  */
-export async function getLocationByGeo(lat, lon, locale = 'zh_cn') {
-  const url = `${BASE_URL}location/city/geo?latitude=${lat}&longitude=${lon}&locale=${locale}`
-  return await request(url)
+export async function getLocationByGeo(lat, lon) {
+  return await request(`/geo/regeo?lon=${lon}&lat=${lat}`)
 }
 
 /**
- * 获取完整天气预报
- * @param {number} lat - 纬度
- * @param {number} lon - 经度
- * @param {string} locationKey - 位置标识（原始key，函数内部会格式化）
- * @param {object} [options] - 可选参数
- * @param {number} [options.days=15] - 预报天数
- * @param {boolean} [options.isLocated=true] - 是否已定位
- * @param {string} [options.locale='zh_cn'] - 语言区域
- * @returns {Promise<object>} ChinaForecastResult 原始API响应
+ * 获取天气（彩云天气综合接口）
+ * @param {number} lat
+ * @param {number} lon
+ * @returns {Promise<object>} 彩云原始响应
  */
-export async function getForecastWeather(lat, lon, locationKey, { days = 15, isLocated = true, locale = 'zh_cn' } = {}) {
-  const params = new URLSearchParams({
-    latitude: String(lat),
-    longitude: String(lon),
-    isLocated: String(isLocated),
-    days: String(days),
-    appKey: CHINA_APP_KEY,
-    sign: CHINA_SIGN,
-    isGlobal: 'false',
-    locale
-  })
-  const url = `${BASE_URL}weather/all?${params.toString()}`
-  return await request(url)
+export async function getForecastWeather(lat, lon) {
+  return await request(`/weather?lon=${lon}&lat=${lat}`)
 }

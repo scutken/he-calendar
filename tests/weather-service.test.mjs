@@ -24,8 +24,8 @@ test('赤道与本初子午线的零经纬度是有效输入', async (t) => {
   }
 
   const result = await fetchWeatherData({ lat: 0, lon: 0, locationKey: 'zero' })
-  assert.match(requestedUrl, /latitude=0/)
-  assert.match(requestedUrl, /longitude=0/)
+  assert.match(requestedUrl, /lat=0/)
+  assert.match(requestedUrl, /lon=0/)
   assert.equal(result.current, null)
   assert.deepEqual(result.daily, [])
 })

@@ -1,11 +1,16 @@
 /**
  * 天气业务逻辑层
- * 参考 breezy-weather ChinaService.kt 的设计模式
  * 串联 API 调用层与数据模型转换层，提供上层业务所需的完整接口
  */
 
-import { searchCity, getLocationByGeo, getForecastWeather } from './weather-api.js'
-import { parseLocationResults, parseCurrentWeather, parseDailyForecast, parseHourlyForecast } from './weather-models.js'
+import { searchCity, getLocationByGeo, getForecastWeather, ApiError } from './weather-api.js'
+import {
+  parseLocationResults,
+  parseRegeo,
+  parseCurrentWeather,
+  parseDailyForecast,
+  parseHourlyForecast
+} from './weather-models.js'
 
 // ─── 自定义错误类 ────────────────────────────────────────────
 
@@ -30,7 +35,7 @@ export class LocationError extends Error {
 export class WeatherError extends Error {
   /**
    * @param {string} message - 错误描述
-   * @param {'NO_LOCATION_KEY'|'FETCH_FAILED'|'PARSE_FAILED'} code - 错误码
+   * @param {'NO_LOCATION_KEY'|'FETCH_FAILED'|'PARSE_FAILED'|'TIMEOUT'|'NETWORK'|'RATE_LIMITED'|'QUOTA'|'INVALID_KEY'|'UPSTREAM'} code - 错误码
    */
   constructor(message, code) {
     super(message)
@@ -47,12 +52,54 @@ const GEO_TIMEOUT = 8000
 /** 地理定位缓存时间（毫秒），10 分钟 */
 const GEO_MAX_AGE = 10 * 60 * 1000
 
+// ─── 错误转换 ────────────────────────────────────────────────
+
+const toWeatherError = (error) => {
+  if (error instanceof WeatherError) return error
+  if (error instanceof ApiError) {
+    return new WeatherError(error.message, error.code)
+  }
+  return new WeatherError('天气数据获取失败', 'FETCH_FAILED')
+}
+
+/**
+ * 把错误转换成给用户看的文案
+ * @param {unknown} error
+ * @returns {string}
+ */
+export function describeWeatherError(error) {
+  if (error instanceof LocationError) {
+    if (error.code === 'PERMISSION_DENIED') return '定位权限被拒绝，请允许定位后重试'
+    if (error.code === 'TIMEOUT') return '定位超时，请稍后重试'
+    return '定位失败，请稍后重试'
+  }
+
+  const code = error?.code
+  switch (code) {
+    case 'TIMEOUT':
+      return '天气请求超时，请稍后重试'
+    case 'NETWORK':
+      return '网络异常，无法获取天气'
+    case 'RATE_LIMITED':
+      return '天气服务繁忙，请稍后重试'
+    case 'QUOTA':
+      return '今日天气额度已用完，可在设置中填写自己的彩云 token'
+    case 'INVALID_KEY':
+      return '天气服务密钥无效，请检查设置中的 token'
+    case 'GEO_FAILED':
+      return '未能识别当前位置，请手动搜索城市'
+    default:
+      return '天气获取失败，请稍后重试'
+  }
+}
+
 // ─── 业务函数 ────────────────────────────────────────────────
 
 /**
- * 城市搜索（替代 Nominatim 搜索）
- * @param {string} query - 搜索关键词（城市名）
+ * 城市搜索（高德输入提示）
+ * @param {string} query - 搜索关键词（城市 / 区县 / 乡镇）
  * @returns {Promise<Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string}>>}
+ * @throws {WeatherError} 搜索失败时
  */
 export async function searchLocations(query) {
   if (!query || query.trim().length < 2) {
@@ -60,11 +107,10 @@ export async function searchLocations(query) {
   }
 
   try {
-    const rawList = await searchCity(query.trim())
-    return parseLocationResults(rawList)
+    const tips = await searchCity(query.trim())
+    return parseLocationResults(tips)
   } catch (error) {
-    console.warn('[weather-service] 城市搜索失败:', error.message)
-    return []
+    throw toWeatherError(error)
   }
 }
 
@@ -77,14 +123,14 @@ export async function searchLocations(query) {
  */
 export async function reverseGeocode(lat, lon) {
   try {
-    const rawList = await getLocationByGeo(lat, lon)
-    const results = parseLocationResults(rawList)
+    const raw = await getLocationByGeo(lat, lon)
+    const location = parseRegeo(raw, lat, lon)
 
-    if (results.length === 0) {
+    if (!location) {
       throw new LocationError('反向地理编码未找到匹配的城市', 'GEO_FAILED')
     }
 
-    return results[0]
+    return location
   } catch (error) {
     if (error instanceof LocationError) {
       throw error
@@ -96,7 +142,7 @@ export async function reverseGeocode(lat, lon) {
 /**
  * 获取完整天气数据
  * @param {{lat: number, lon: number, locationKey: string, name?: string}} location - 位置信息
- * @returns {Promise<{current: object|null, daily: Array, hourly: Array, locationName: string}>}
+ * @returns {Promise<{current: object|null, daily: Array, hourly: Array, locationName: string, keypoint: string}>}
  * @throws {WeatherError} 当经纬度缺失或请求失败时
  */
 export async function fetchWeatherData(location) {
@@ -108,8 +154,10 @@ export async function fetchWeatherData(location) {
   try {
     rawData = await getForecastWeather(location.lat, location.lon)
   } catch (error) {
-    throw new WeatherError(`天气数据获取失败: ${error.message}`, 'FETCH_FAILED')
+    throw toWeatherError(error)
   }
+
+  const result = rawData?.result || {}
 
   // 优雅降级：各部分独立解析，某部分失败不影响其他
   let current = null
@@ -117,32 +165,36 @@ export async function fetchWeatherData(location) {
   let hourly = []
 
   try {
-    current = parseCurrentWeather(rawData?.current)
+    current = parseCurrentWeather(result.realtime)
   } catch (error) {
     console.warn('[weather-service] 当前天气解析失败:', error.message)
   }
 
   try {
-    daily = parseDailyForecast(rawData?.forecastDaily)
+    daily = parseDailyForecast(result.daily)
   } catch (error) {
     console.warn('[weather-service] 逐日预报解析失败:', error.message)
   }
 
   try {
-    hourly = parseHourlyForecast(rawData?.forecastHourly)
+    hourly = parseHourlyForecast(result.hourly)
   } catch (error) {
     console.warn('[weather-service] 逐小时预报解析失败:', error.message)
   }
 
-  const locationName = location.name || ''
-
-  return { current, daily, hourly, locationName }
+  return {
+    current,
+    daily,
+    hourly,
+    locationName: location.name || '',
+    keypoint: result.forecast_keypoint || ''
+  }
 }
 
 /**
  * 获取浏览器地理定位
  * 封装 navigator.geolocation.getCurrentPosition 为 Promise
- * @returns {Promise<{lat: number, lon: number}>}
+ * @returns {Promise<{lat: number, lon: number}>} 经纬度
  * @throws {LocationError} 根据失败原因抛出对应错误码
  */
 export function getGeolocation() {
@@ -186,7 +238,7 @@ export function getGeolocation() {
 /**
  * 自动定位 + 获取天气的组合流程
  * 1. 浏览器定位获取经纬度
- * 2. 反向地理编码获取 locationKey 和城市名
+ * 2. 反向地理编码获取城市名
  * 3. 获取天气数据
  * @returns {Promise<{weatherData: {current: object|null, daily: Array, hourly: Array, locationName: string}, location: {name: string, locationKey: string, lat: number, lon: number}}>}
  * @throws {LocationError} 定位或反向编码失败时
