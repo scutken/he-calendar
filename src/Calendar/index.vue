@@ -1041,6 +1041,8 @@ const searchLocation = (query) => {
       locationSearchResults.value = results.map(item => ({
         name: item.name,
         path: item.affiliation || '',
+        affiliation: item.affiliation || '',
+        adcode: item.adcode || '',
         locationKey: item.locationKey,
         lat: item.lat,
         lon: item.lon
