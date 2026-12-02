@@ -1,47 +1,33 @@
 /**
  * 天气数据模型转换层
- * 将小米天气 API 原始响应转换为应用内部格式
+ * 将彩云天气（天气）与高德地图（城市搜索）的原始响应转换为应用内部格式
  */
 
 /**
- * 天气代码 → 描述映射表
- * @type {Record<number, string>}
+ * 彩云天气现象 → 中文描述
+ * @type {Record<string, string>}
  */
-const WEATHER_CODE_MAP = {
-  0: '晴',
-  1: '多云',
-  2: '阴',
-  3: '阵雨',
-  4: '雷阵雨',
-  5: '雷阵雨伴有冰雹',
-  6: '雨夹雪',
-  7: '小雨',
-  8: '中雨',
-  9: '大雨',
-  10: '暴雨',
-  11: '大暴雨',
-  12: '特大暴雨',
-  13: '阵雪',
-  14: '小雪',
-  15: '中雪',
-  16: '大雪',
-  17: '暴雪',
-  18: '雾',
-  19: '冻雨',
-  20: '沙尘暴',
-  21: '小到中雨',
-  22: '中到大雨',
-  23: '大到暴雨',
-  24: '暴到大暴雨',
-  25: '大暴到特大暴雨',
-  26: '小到中雪',
-  27: '中到大雪',
-  28: '大到暴雪',
-  29: '浮尘',
-  30: '扬沙',
-  31: '强沙尘暴',
-  32: '霾',
-  99: '未知'
+const SKYCON_MAP = {
+  CLEAR_DAY: '晴',
+  CLEAR_NIGHT: '晴',
+  PARTLY_CLOUDY_DAY: '多云',
+  PARTLY_CLOUDY_NIGHT: '多云',
+  CLOUDY: '阴',
+  LIGHT_HAZE: '轻度霾',
+  MODERATE_HAZE: '中度霾',
+  HEAVY_HAZE: '重度霾',
+  LIGHT_RAIN: '小雨',
+  MODERATE_RAIN: '中雨',
+  HEAVY_RAIN: '大雨',
+  STORM_RAIN: '暴雨',
+  FOG: '雾',
+  LIGHT_SNOW: '小雪',
+  MODERATE_SNOW: '中雪',
+  HEAVY_SNOW: '大雪',
+  STORM_SNOW: '暴雪',
+  DUST: '浮尘',
+  SAND: '扬沙',
+  WIND: '大风'
 }
 
 /**
@@ -99,128 +85,276 @@ export function getWeatherIcon(weatherText, isNight = false) {
 }
 
 /**
- * 根据天气代码获取天气描述文本
- * @param {number} code - 天气代码整数
- * @returns {string} 天气描述文本
+ * 彩云 skycon → 中文描述
+ * @param {string} skycon
+ * @returns {string}
  */
-export function getWeatherTextByCode(code) {
-  return WEATHER_CODE_MAP[code] ?? '未知'
+export function getWeatherTextBySkycon(skycon) {
+  return SKYCON_MAP[skycon] || '未知'
+}
+
+const roundInt = (value) => {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return 0
+  return Math.round(num)
+}
+
+const parseCoordPair = (location) => {
+  if (typeof location !== 'string' || !location.includes(',')) {
+    return { lon: null, lat: null }
+  }
+  const parts = location.split(',').map(part => part.trim())
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { lon: null, lat: null }
+  }
+  const lon = Number(parts[0])
+  const lat = Number(parts[1])
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+    return { lon: null, lat: null }
+  }
+  return { lon, lat }
 }
 
 /**
- * 解析位置搜索/反向编码结果
- * @param {Array} rawList - API 返回的 location 数组
- * @returns {Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string}>}
+ * 解析高德输入提示结果（保留向后兼容）
+ * 行政区域（市/区/县/镇/乡/街道）优先展示；部分行政区划结果不带坐标，留待选中时再解析
+ * @param {Array} tips - 高德 inputtips 的 tips 数组
+ * @returns {Array<{name: string, locationKey: string, lat: number|null, lon: number|null, affiliation: string, adcode: string}>}
  */
-export function parseLocationResults(rawList) {
-  if (!Array.isArray(rawList)) return []
+export function parseLocationResults(tips) {
+  if (!Array.isArray(tips)) return []
 
-  return rawList.map(item => ({
-    name: item.name || '',
-    locationKey: item.locationKey || item.key || '',
-    lat: Number(item.latitude) || 0,
-    lon: Number(item.longitude) || 0,
-    affiliation: item.affiliation || ''
-  }))
+  const isAdministrative = (name) => /(市|区|县|镇|乡|街道|村|旗|盟|州)$/.test(String(name || ''))
+
+  return tips
+    .filter(item => item && item.adcode)
+    .map(item => {
+      const { lon, lat } = parseCoordPair(item.location)
+      const hasCoords = lat !== null && lon !== null
+      return {
+        name: item.name || '',
+        locationKey: `amap:${item.adcode}:${hasCoords ? `${lon},${lat}` : ''}`,
+        lat,
+        lon,
+        affiliation: item.district || '',
+        adcode: item.adcode || ''
+      }
+    })
+    .sort((a, b) => Number(isAdministrative(b.name)) - Number(isAdministrative(a.name)))
+}
+
+const VIRTUAL_DISTRICT_ADCODES = new Set(['110100', '120100', '310100', '500100', '500200'])
+const DISTRICT_LEVEL_RANK = { city: 1, district: 2, street: 3, province: 4 }
+
+/**
+ * 解析高德行政区域查询（config/district）结果
+ * @param {Array} districts - 高德 district 接口返回的 districts 数组
+ * @param {(adcode: string) => {name: string, affiliation: string, fullPath: string, level: number}|null} [resolvePath]
+ * @returns {Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string, adcode: string}>}
+ */
+export function parseDistrictResults(districts, resolvePath) {
+  if (!Array.isArray(districts)) return []
+
+  return districts
+    .filter(item => item && item.name && item.level !== 'country' && !VIRTUAL_DISTRICT_ADCODES.has(String(item.adcode || '')))
+    .map(item => {
+      const { lon, lat } = parseCoordPair(item.center)
+      if (lat === null || lon === null) return null
+
+      const adcode = String(item.adcode || '')
+      const name = String(item.name || '').trim()
+      const ref = typeof resolvePath === 'function' ? resolvePath(adcode) : null
+      let affiliation = ''
+      if (ref) {
+        if (item.level === 'street') {
+          affiliation = ref.fullPath
+        } else if (ref.name === name) {
+          affiliation = ref.affiliation
+        } else {
+          affiliation = ref.fullPath
+        }
+      }
+
+      return {
+        name,
+        locationKey: `amap:${adcode}:${lon},${lat}`,
+        lat,
+        lon,
+        affiliation,
+        adcode,
+        _rank: DISTRICT_LEVEL_RANK[item.level] || 5
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => a._rank - b._rank)
+    .map(({ _rank, ...rest }) => rest)
+}
+
+/**
+ * 解析高德地理编码（geocode/geo）结果，用于复合地址（如「高州大坡镇」）兜底搜索
+ * @param {Array} geocodes
+ * @returns {Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string, adcode: string}>}
+ */
+export function parseGeocodeResults(geocodes) {
+  if (!Array.isArray(geocodes)) return []
+
+  const textOf = (val) => (typeof val === 'string' ? val.trim() : '')
+
+  return geocodes
+    .map(item => {
+      if (!item) return null
+      const { lon, lat } = parseCoordPair(item.location)
+      if (lat === null || lon === null) return null
+
+      const province = textOf(item.province)
+      const city = textOf(item.city)
+      const district = textOf(item.district)
+      const township = textOf(item.township)
+      const formatted = textOf(item.formatted_address)
+
+      const parts = []
+      for (const p of [province, city, district]) {
+        if (p && !parts.includes(p)) parts.push(p)
+      }
+      const prefix = parts.join('')
+
+      let name = township
+      let affiliation = prefix
+      if (!name && formatted && prefix && formatted.startsWith(prefix) && formatted.length > prefix.length) {
+        name = formatted.slice(prefix.length)
+      }
+      if (!name) {
+        name = district || city || province || formatted
+        if (parts.length > 0 && parts[parts.length - 1] === name) {
+          affiliation = parts.slice(0, -1).join('')
+        }
+      }
+      if (!name) return null
+
+      const adcode = textOf(item.adcode)
+      return {
+        name,
+        locationKey: `amap:${adcode}:${lon},${lat}`,
+        lat,
+        lon,
+        affiliation,
+        adcode
+      }
+    })
+    .filter(Boolean)
+}
+
+/**
+ * 解析高德逆地理编码结果
+ * @param {object} raw - 高德 regeo 原始响应
+ * @param {number} lat - 请求纬度
+ * @param {number} lon - 请求经度
+ * @returns {{name: string, locationKey: string, lat: number, lon: number, affiliation: string}|null}
+ */
+export function parseRegeo(raw, lat, lon) {
+  const regeocode = raw?.regeocode
+  if (!regeocode) return null
+
+  const component = regeocode.addressComponent || {}
+  const name = component.township || component.district || component.city || component.province || '当前位置'
+  const affiliation = [component.province, component.city, component.district]
+    .filter(Boolean)
+    .join(' ')
+
+  return {
+    name,
+    locationKey: `amap:${component.adcode || ''}:${lon},${lat}`,
+    lat,
+    lon,
+    affiliation
+  }
 }
 
 /**
  * 解析当前天气
- * @param {object} current - ChinaForecastResult.current 对象
- * @returns {{temp: number, feelsLike: number, humidity: number, pressure: number, visibility: number, uvIndex: string, weather: string, windDir: string, windSpeed: number, icon: string}}
+ * @param {object} realtime - 彩云 result.realtime
+ * @returns {{temp: number, feelsLike: number, humidity: number, pressure: number, visibility: number, uvIndex: string, aqi: number|null, pm25: number|null, weather: string, windDir: string, windSpeed: number, icon: string}}
  */
-export function parseCurrentWeather(current) {
-  if (!current) return null
+export function parseCurrentWeather(realtime) {
+  if (!realtime) return null
 
-  const weather = getWeatherTextByCode(Number(current.weather) || 0)
-  const now = new Date()
-  const hour = now.getHours()
-  const isNight = hour < 6 || hour >= 18
+  const skycon = String(realtime.skycon || '')
+  const weather = getWeatherTextBySkycon(skycon)
+  const isNight = skycon.includes('NIGHT')
 
   return {
-    temp: Number(current.temperature?.value) || 0,
-    feelsLike: Number(current.feelsLike?.value) || 0,
-    humidity: Number(current.humidity?.value) || 0,
-    pressure: Number(current.pressure?.value) || 0,
-    visibility: Number(current.visibility?.value) || 0,
-    uvIndex: String(current.uvIndex ?? ''),
+    temp: roundInt(realtime.temperature),
+    feelsLike: roundInt(realtime.apparent_temperature),
+    humidity: Math.round(Number(realtime.humidity || 0) * 100),
+    pressure: Math.round(Number(realtime.pressure || 0) / 100),
+    visibility: roundInt(realtime.visibility),
+    uvIndex: String(realtime.life_index?.ultraviolet?.index ?? ''),
+    aqi: Number.isFinite(Number(realtime.air_quality?.aqi?.chn)) ? Number(realtime.air_quality.aqi.chn) : null,
+    pm25: Number.isFinite(Number(realtime.air_quality?.pm25)) ? Number(realtime.air_quality.pm25) : null,
     weather,
-    windDir: String(current.wind?.direction?.value ?? ''),
-    windSpeed: Number(current.wind?.speed?.value) || 0,
+    windDir: String(realtime.wind?.direction ?? ''),
+    windSpeed: roundInt(realtime.wind?.speed),
     icon: getWeatherIcon(weather, isNight)
   }
 }
 
 /**
  * 解析逐日预报
- * @param {object} forecastDaily - ChinaForecastResult.forecastDaily 对象
- * @returns {Array<{date: string, maxTemp: number, minTemp: number, weatherDay: string, weatherNight: string, icon: string, windDir: string, windSpeed: string}>}
+ * @param {object} daily - 彩云 result.daily
+ * @returns {Array<{date: string, maxTemp: number, minTemp: number, weatherDay: string, weatherNight: string, icon: string, windDir: string, windSpeed: string, sunRise: string, sunSet: string}>}
  */
-export function parseDailyForecast(forecastDaily) {
-  if (!forecastDaily) return []
+export function parseDailyForecast(daily) {
+  if (!daily) return []
 
-  const temperatures = forecastDaily.temperature?.value || []
-  const weathers = forecastDaily.weather?.value || []
-  const winds = forecastDaily.wind?.value || []
-  const pubTime = forecastDaily.pubTime || new Date().toISOString()
+  const temperatures = daily.temperature || []
+  const skycons = daily.skycon || []
+  const astro = daily.astro || []
+  const winds = daily.wind || []
 
-  // 基准日期
-  const baseDate = new Date(pubTime)
-  baseDate.setHours(0, 0, 0, 0)
-
-  return temperatures.map((tempItem, index) => {
-    const date = new Date(baseDate)
-    date.setDate(date.getDate() + index)
-    const dateStr = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-
-    const weatherDayCode = weathers[index]?.from || ''
-    const weatherDay = getWeatherTextByCode(Number(weatherDayCode) || 0)
-    const weatherNightCode = weathers[index]?.to || ''
-    const weatherNight = getWeatherTextByCode(Number(weatherNightCode) || 0)
-    const windItem = winds[index] || {}
+  return temperatures.map((item, index) => {
+    const skycon = skycons[index]?.value || ''
+    const weatherDay = getWeatherTextBySkycon(skycon)
+    const sunItem = astro[index] || {}
+    const windItem = winds[index]?.avg || {}
 
     return {
-      date: dateStr,
-      maxTemp: Number(tempItem.to) || 0,
-      minTemp: Number(tempItem.from) || 0,
+      date: String(item.date || '').slice(0, 10),
+      maxTemp: roundInt(item.max),
+      minTemp: roundInt(item.min),
       weatherDay,
-      weatherNight,
+      weatherNight: weatherDay,
       icon: getWeatherIcon(weatherDay),
-      windDir: String(windItem.from?.direction ?? windItem.to?.direction ?? ''),
-      windSpeed: String(windItem.from?.speed ?? windItem.to?.speed ?? '')
+      windDir: String(windItem.direction ?? ''),
+      windSpeed: String(roundInt(windItem.speed)),
+      sunRise: sunItem.sunrise?.time || '',
+      sunSet: sunItem.sunset?.time || ''
     }
   })
 }
 
 /**
  * 解析逐小时预报
- * @param {object} forecastHourly - ChinaForecastResult.forecastHourly 对象
- * @returns {Array<{hour: string, temp: number, weather: string, icon: string}>}
+ * @param {object} hourly - 彩云 result.hourly
+ * @returns {Array<{hour: string, temp: number, weather: string, icon: string, isNight: boolean}>}
  */
-export function parseHourlyForecast(forecastHourly) {
-  if (!forecastHourly) return []
+export function parseHourlyForecast(hourly) {
+  if (!hourly) return []
 
-  const tempValues = forecastHourly.temperature?.value || []
-  const weatherValues = forecastHourly.weather?.value || []
-  const pubTime = forecastHourly.temperature?.pubTime || new Date().toISOString()
+  const temperatures = hourly.temperature || []
+  const skycons = hourly.skycon || []
 
-  const baseTime = new Date(pubTime)
-
-  return tempValues.map((temp, index) => {
-    const hourTime = new Date(baseTime)
-    hourTime.setHours(hourTime.getHours() + index)
-    const hour = hourTime.getHours()
-    const hourStr = `${String(hour).padStart(2, '0')}:00`
-    const isNight = hour < 6 || hour >= 18
-
-    const weatherCode = Number(weatherValues[index]) || 0
-    const weatherText = getWeatherTextByCode(weatherCode)
+  return temperatures.map((item, index) => {
+    const datetime = String(item.datetime || '')
+    const hour = datetime.slice(11, 13)
+    const skycon = String(skycons[index]?.value || '')
+    const weather = getWeatherTextBySkycon(skycon)
+    const isNight = skycon.includes('NIGHT')
 
     return {
-      hour: hourStr,
-      temp: Number(temp) || 0,
-      weather: weatherText,
-      icon: getWeatherIcon(weatherText, isNight),
+      hour: `${hour || '00'}:00`,
+      temp: roundInt(item.value),
+      weather,
+      icon: getWeatherIcon(weather, isNight),
       isNight
     }
   })
