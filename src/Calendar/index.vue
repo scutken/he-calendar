@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } from 'tyme4ts';
 import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X } from 'lucide-vue-next';
 import { projectConfig } from '../config';
-import { searchLocations, fetchWeatherData, autoLocateAndFetch, describeWeatherError } from '../services/weather-service.js'
+import { searchLocations, fetchWeatherData, autoLocateAndFetch, resolveLocation, describeWeatherError } from '../services/weather-service.js'
 import { getTempColor } from '../services/weather-models.js'
 import { getUserCaiyunToken, setUserCaiyunToken, getUserAmapKey, setUserAmapKey } from '../services/weather-api.js'
 
@@ -1058,25 +1058,38 @@ const searchLocation = (query) => {
 
 const selectLocation = async (item) => {
   cancelPendingLocationSearch();
-  const location = {
-    name: item.name,
-    locationKey: item.locationKey,
-    lat: item.lat,
-    lon: item.lon
-  }
-  const key = locKey(location)
-  const exists = weatherLocations.value.some(l => locKey(l) === key)
-
   locationSearchResults.value = []
   locationSearchQuery.value = ''
   locationInputFocused.value = false
+  locationHint.value = ''
+
+  // 行政区划类结果可能没有坐标，选中时再解析一次
+  let resolved = item
+  if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon)) {
+    locationHint.value = '正在解析地点坐标…'
+    try {
+      resolved = await resolveLocation(item)
+    } catch (err) {
+      locationHint.value = describeWeatherError(err)
+      return
+    }
+    locationHint.value = ''
+  }
+
+  const location = {
+    name: resolved.name,
+    locationKey: resolved.locationKey,
+    lat: resolved.lat,
+    lon: resolved.lon
+  }
+  const key = locKey(location)
+  const exists = weatherLocations.value.some(l => locKey(l) === key)
 
   // 城市已存在则只切换激活；不存在时受数量上限约束（提示只在设置面板内出现）
   if (!exists && weatherLimitReached.value) {
     locationHint.value = `最多添加 ${MAX_WEATHER_CITIES} 个城市`
     return
   }
-  locationHint.value = ''
 
   if (!exists) {
     weatherLocations.value.push(location)

@@ -63,6 +63,11 @@ export async function onRequest(context) {
     }
     target = `${AMAP_BASE}/geocode/regeo`
       + `?location=${lon},${lat}&extensions=base&output=JSON&key=${encodeURIComponent(key)}`
+  } else if (path === '/geocode') {
+    const address = (url.searchParams.get('address') || '').trim()
+    if (!address) return json({ error: 'missing address' }, 400)
+    target = `${AMAP_BASE}/geocode/geo`
+      + `?address=${encodeURIComponent(address)}&output=JSON&key=${encodeURIComponent(key)}`
   } else {
     return json({ error: 'not found' }, 404)
   }

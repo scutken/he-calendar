@@ -101,25 +101,30 @@ const round1 = (value) => {
 
 /**
  * 解析高德输入提示结果
+ * 行政区域（市/区/县/镇/乡/街道）优先展示；部分行政区划结果不带坐标，留待选中时再解析
  * @param {Array} tips - 高德 inputtips 的 tips 数组
- * @returns {Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string}>}
+ * @returns {Array<{name: string, locationKey: string, lat: number|null, lon: number|null, affiliation: string, adcode: string}>}
  */
 export function parseLocationResults(tips) {
   if (!Array.isArray(tips)) return []
 
+  const isAdministrative = (name) => /(市|区|县|镇|乡|街道|村|旗|盟|州)$/.test(String(name || ''))
+
   return tips
-    .filter(item => item && item.location && item.adcode)
+    .filter(item => item && item.adcode)
     .map(item => {
-      const [lon, lat] = String(item.location).split(',').map(Number)
+      const [lon, lat] = String(item.location || '').split(',').map(Number)
+      const hasCoords = Number.isFinite(lat) && Number.isFinite(lon)
       return {
         name: item.name || '',
-        locationKey: `amap:${item.adcode}:${lon},${lat}`,
-        lat,
-        lon,
-        affiliation: item.district || ''
+        locationKey: `amap:${item.adcode}:${hasCoords ? `${lon},${lat}` : ''}`,
+        lat: hasCoords ? lat : null,
+        lon: hasCoords ? lon : null,
+        affiliation: item.district || '',
+        adcode: item.adcode || ''
       }
     })
-    .filter(item => Number.isFinite(item.lat) && Number.isFinite(item.lon))
+    .sort((a, b) => Number(isAdministrative(b.name)) - Number(isAdministrative(a.name)))
 }
 
 /**

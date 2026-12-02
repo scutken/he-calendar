@@ -102,6 +102,13 @@ const devApiProxy = (env) => ({
           return
         }
         target = `${AMAP_BASE}/geocode/regeo?location=${lon},${lat}&extensions=base&output=JSON&key=${encodeURIComponent(key)}`
+      } else if (path === '/geocode') {
+        const address = (url.searchParams.get('address') || '').trim()
+        if (!address) {
+          sendJson(res, 400, { error: 'missing address' })
+          return
+        }
+        target = `${AMAP_BASE}/geocode/geo?address=${encodeURIComponent(address)}&output=JSON&key=${encodeURIComponent(key)}`
       }
 
       if (!target) {

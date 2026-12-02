@@ -3,7 +3,7 @@
  * 串联 API 调用层与数据模型转换层，提供上层业务所需的完整接口
  */
 
-import { searchCity, getLocationByGeo, getForecastWeather, ApiError } from './weather-api.js'
+import { searchCity, getLocationByGeo, getForecastWeather, geocodeAddress, ApiError } from './weather-api.js'
 import {
   parseLocationResults,
   parseRegeo,
@@ -113,6 +113,47 @@ export async function searchLocations(query) {
     return parseLocationResults(tips)
   } catch (error) {
     throw toWeatherError(error)
+  }
+}
+
+/**
+ * 补全地点坐标
+ * 高德输入提示里的行政区划结果可能只有 adcode、没有坐标，这里用地理编码补一次
+ * @param {{name: string, affiliation?: string, adcode?: string, lat?: number|null, lon?: number|null}} location
+ * @returns {Promise<{name: string, locationKey: string, lat: number, lon: number, affiliation: string}>}
+ * @throws {WeatherError} 无法解析坐标时
+ */
+export async function resolveLocation(location) {
+  if (!location) {
+    throw new WeatherError('缺少地点信息', 'NO_LOCATION_KEY')
+  }
+  if (Number.isFinite(location.lat) && Number.isFinite(location.lon)) {
+    return location
+  }
+
+  const address = `${location.affiliation || ''}${location.name || ''}`.trim()
+  if (!address) {
+    throw new WeatherError('无法解析该地点的坐标', 'GEO_FAILED')
+  }
+
+  let raw
+  try {
+    raw = await geocodeAddress(address)
+  } catch (error) {
+    throw toWeatherError(error)
+  }
+
+  const geocode = raw?.geocodes?.[0]
+  const [lon, lat] = String(geocode?.location || '').split(',').map(Number)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    throw new WeatherError('无法解析该地点的坐标', 'GEO_FAILED')
+  }
+
+  return {
+    ...location,
+    lat,
+    lon,
+    locationKey: `amap:${geocode.adcode || location.adcode || ''}:${lon},${lat}`
   }
 }
 

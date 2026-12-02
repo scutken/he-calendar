@@ -163,6 +163,16 @@ export async function getLocationByGeo(lat, lon) {
 }
 
 /**
+ * 地理编码（高德）：地址 → 经纬度
+ * 用于「输入提示」只返回行政区划、没有坐标的情况
+ * @param {string} address - 结构化地址
+ * @returns {Promise<object>} 高德 geocode 原始响应
+ */
+export async function geocodeAddress(address) {
+  return await request(`/geo/geocode?address=${encodeURIComponent(address)}`)
+}
+
+/**
  * 获取天气（彩云天气综合接口）
  * @param {number} lat
  * @param {number} lon
