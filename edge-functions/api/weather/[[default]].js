@@ -80,7 +80,7 @@ export async function onRequest(context) {
   let upstream = await fetch(target)
 
   // 彩云 QPS 较低，命中限流时等待后重试一次
-  if (upstream.status === 429) {
+  if (upstream.status === 429 && typeof setTimeout === 'function') {
     await new Promise((resolve) => setTimeout(resolve, 700))
     upstream = await fetch(target)
   }
