@@ -93,10 +93,10 @@ export function getWeatherTextBySkycon(skycon) {
   return SKYCON_MAP[skycon] || '未知'
 }
 
-const round1 = (value) => {
+const roundInt = (value) => {
   const num = Number(value)
   if (!Number.isFinite(num)) return 0
-  return Math.round(num * 10) / 10
+  return Math.round(num)
 }
 
 /**
@@ -166,17 +166,17 @@ export function parseCurrentWeather(realtime) {
   const isNight = skycon.includes('NIGHT')
 
   return {
-    temp: round1(realtime.temperature),
-    feelsLike: round1(realtime.apparent_temperature),
+    temp: roundInt(realtime.temperature),
+    feelsLike: roundInt(realtime.apparent_temperature),
     humidity: Math.round(Number(realtime.humidity || 0) * 100),
     pressure: Math.round(Number(realtime.pressure || 0) / 100),
-    visibility: round1(realtime.visibility),
+    visibility: roundInt(realtime.visibility),
     uvIndex: String(realtime.life_index?.ultraviolet?.index ?? ''),
     aqi: Number.isFinite(Number(realtime.air_quality?.aqi?.chn)) ? Number(realtime.air_quality.aqi.chn) : null,
     pm25: Number.isFinite(Number(realtime.air_quality?.pm25)) ? Number(realtime.air_quality.pm25) : null,
     weather,
     windDir: String(realtime.wind?.direction ?? ''),
-    windSpeed: round1(realtime.wind?.speed),
+    windSpeed: roundInt(realtime.wind?.speed),
     icon: getWeatherIcon(weather, isNight)
   }
 }
@@ -202,13 +202,13 @@ export function parseDailyForecast(daily) {
 
     return {
       date: String(item.date || '').slice(0, 10),
-      maxTemp: round1(item.max),
-      minTemp: round1(item.min),
+      maxTemp: roundInt(item.max),
+      minTemp: roundInt(item.min),
       weatherDay,
       weatherNight: weatherDay,
       icon: getWeatherIcon(weatherDay),
       windDir: String(windItem.direction ?? ''),
-      windSpeed: String(round1(windItem.speed)),
+      windSpeed: String(roundInt(windItem.speed)),
       sunRise: sunItem.sunrise?.time || '',
       sunSet: sunItem.sunset?.time || ''
     }
@@ -235,7 +235,7 @@ export function parseHourlyForecast(hourly) {
 
     return {
       hour: `${hour || '00'}:00`,
-      temp: round1(item.value),
+      temp: roundInt(item.value),
       weather,
       icon: getWeatherIcon(weather, isNight),
       isNight
