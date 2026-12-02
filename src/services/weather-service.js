@@ -88,6 +88,8 @@ export function describeWeatherError(error) {
       return '天气服务密钥无效，请检查设置中的 token'
     case 'GEO_FAILED':
       return '未能识别当前位置，请手动搜索城市'
+    case 'PARSE_FAILED':
+      return '天气数据异常，请稍后重试'
     default:
       return '天气获取失败，请稍后重试'
   }
@@ -180,6 +182,11 @@ export async function fetchWeatherData(location) {
     hourly = parseHourlyForecast(result.hourly)
   } catch (error) {
     console.warn('[weather-service] 逐小时预报解析失败:', error.message)
+  }
+
+  // 三块数据都为空，说明上游返回异常，明确报错而不是显示空卡片
+  if (!current && daily.length === 0 && hourly.length === 0) {
+    throw new WeatherError('天气数据为空', 'PARSE_FAILED')
   }
 
   return {

@@ -120,6 +120,11 @@ async function request(path) {
       throw classifyError(response.status, payload)
     }
 
+    // 响应不是 JSON（例如命中了静态页面的兜底路由），按接口异常处理，避免静默显示空数据
+    if (payload === null) {
+      throw new ApiError('接口返回异常，请稍后重试', 'UPSTREAM', response.status)
+    }
+
     // 彩云成功返回 status: "ok"，高德成功返回 status: "1"
     const status = payload?.status
     if (status !== undefined && status !== 'ok' && status !== '1') {
@@ -164,5 +169,5 @@ export async function getLocationByGeo(lat, lon) {
  * @returns {Promise<object>} 彩云原始响应
  */
 export async function getForecastWeather(lat, lon) {
-  return await request(`/weather?lon=${lon}&lat=${lat}`)
+  return await request(`/weather/current?lon=${lon}&lat=${lat}`)
 }
