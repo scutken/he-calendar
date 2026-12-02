@@ -44,7 +44,7 @@ const showSolarFestivals = ref(getStorageItem('calendar-show-solar-festivals', '
 const showLunarFestivals = ref(getStorageItem('calendar-show-lunar-festivals', 'true') === 'true'); // 农历传统节日
 const showInternationalFestivals = ref(getStorageItem('calendar-show-international-festivals', 'true') === 'true'); // 国际节日
 const showSolarTerms = ref(getStorageItem('calendar-show-solar-terms', 'true') === 'true'); // 二十四节气
-const showWeather = ref(getStorageItem('calendar-show-weather', 'true') === 'true'); // 天气显示开关
+const showWeather = ref(getStorageItem('calendar-show-weather', 'false') === 'true'); // 天气显示开关（默认关闭）
 const isUtools = ref(!!window.utools); // 是否在 uTools 环境
 const showFestivalPanel = ref(false); // 节日配置面板展开状态
 
