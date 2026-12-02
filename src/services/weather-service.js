@@ -109,8 +109,9 @@ export async function searchLocations(query) {
   }
 
   try {
-    const tips = await searchCity(query.trim())
-    return parseLocationResults(tips)
+    const data = await searchCity(query.trim())
+    // 高德返回 { status, count, tips: [...] }，只取 tips 数组
+    return parseLocationResults(data?.tips)
   } catch (error) {
     throw toWeatherError(error)
   }
