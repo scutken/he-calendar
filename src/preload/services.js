@@ -1,10 +1,10 @@
-import {
+const {
   getDateInfo,
   getAlmanac,
   getFestivals,
   searchNextFestival,
   getShichen,
-} from '../shared/calendar-core.js'
+} = require('./calendar-core.js')
 
 // ============================================================
 // 工具注册

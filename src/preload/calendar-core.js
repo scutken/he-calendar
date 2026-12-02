@@ -1,10 +1,10 @@
-import {
+const {
   SolarDay,
   PengZu,
   FetusDay,
-} from 'tyme4ts'
+} = require('tyme4ts')
 
-export function parseDate(dateStr) {
+function parseDate(dateStr) {
   if (dateStr === undefined || dateStr === null) {
     const now = new Date()
     return { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() }
@@ -21,13 +21,13 @@ export function parseDate(dateStr) {
   return parsed
 }
 
-export function addDays(year, month, day, n) {
+function addDays(year, month, day, n) {
   const d = new Date(year, month - 1, day)
   d.setDate(d.getDate() + n)
   return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }
 }
 
-export function fmtDate(year, month, day) {
+function fmtDate(year, month, day) {
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
@@ -161,9 +161,9 @@ function normalizeName(name) {
   return festivalNameMap[name] || name
 }
 
-export const weekDayNames = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+const weekDayNames = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
-export function collectFestivals(year, month, day) {
+function collectFestivals(year, month, day) {
   const solarDay = SolarDay.fromYmd(year, month, day)
   const lunarDay = solarDay.getLunarDay()
   const festivals = []
@@ -195,7 +195,7 @@ export function collectFestivals(year, month, day) {
   return festivals
 }
 
-export function getDateInfo({ date } = {}) {
+function getDateInfo({ date } = {}) {
   const { year, month, day } = parseDate(date)
   const solarDay = SolarDay.fromYmd(year, month, day)
   const lunarDay = solarDay.getLunarDay()
@@ -231,7 +231,7 @@ export function getDateInfo({ date } = {}) {
   }
 }
 
-export function getAlmanac({ date } = {}) {
+function getAlmanac({ date } = {}) {
   const { year, month, day } = parseDate(date)
   const solarDay = SolarDay.fromYmd(year, month, day)
   const lunarDay = solarDay.getLunarDay()
@@ -256,7 +256,7 @@ export function getAlmanac({ date } = {}) {
   }
 }
 
-export function getFestivals({ start_date, end_date } = {}) {
+function getFestivals({ start_date, end_date } = {}) {
   const start = parseDate(start_date)
   let end
   if (end_date !== undefined && end_date !== null) {
@@ -299,7 +299,7 @@ export function getFestivals({ start_date, end_date } = {}) {
   }
 }
 
-export function searchNextFestival({ festival_name } = {}) {
+function searchNextFestival({ festival_name } = {}) {
   if (typeof festival_name !== 'string' || !festival_name.trim()) {
     throw new Error('必须提供非空的 festival_name 参数')
   }
@@ -342,7 +342,7 @@ const shichenTimeRanges = ['23:00-01:00', '01:00-03:00', '03:00-05:00', '05:00-0
 const twelveGods = ['青龙', '明堂', '天刑', '朱雀', '金匮', '天德', '白虎', '玉堂', '天牢', '玄武', '司命', '勾陈']
 const yellowRoadGods = new Set(['青龙', '明堂', '金匮', '天德', '玉堂', '司命'])
 
-export function getShichen({ date } = {}) {
+function getShichen({ date } = {}) {
   const { year, month, day } = parseDate(date)
   const solarDay = SolarDay.fromYmd(year, month, day)
   const lunarDay = solarDay.getLunarDay()
@@ -379,4 +379,17 @@ export function getShichen({ date } = {}) {
     current_shichen: currentIdx >= 0 ? shichenNames[currentIdx] : null,
     hours: result,
   }
+}
+
+module.exports = {
+  parseDate,
+  addDays,
+  fmtDate,
+  weekDayNames,
+  collectFestivals,
+  getDateInfo,
+  getAlmanac,
+  getFestivals,
+  searchNextFestival,
+  getShichen,
 }

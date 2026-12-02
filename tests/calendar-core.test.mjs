@@ -6,7 +6,7 @@ import {
   fmtDate,
   getFestivals,
   searchNextFestival,
-} from '../src/shared/calendar-core.js'
+} from '../src/preload/calendar-core.js'
 
 test('日期参数严格遵循 YYYY-MM-DD，避免工具声明与结果不一致', () => {
   assert.deepEqual(parseDate('2026-04-01'), { year: 2026, month: 4, day: 1 })

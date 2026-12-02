@@ -1,35 +1,44 @@
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { build as esbuild, context as createEsbuildContext } from 'esbuild'
+import fs from 'fs'
 import path from 'path'
 
-const preloadEntry = path.resolve('src/preload/services.js')
-const preloadBuildOptions = (outfile, minify) => ({
-  entryPoints: [preloadEntry],
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  minify,
-  outfile,
-  external: ['electron'],
-})
+const preloadSourceDir = path.resolve('src/preload')
+const preloadFiles = ['services.js', 'calendar-core.js', 'package.json']
+
+const copyPlainPreload = (targetDir) => {
+  fs.mkdirSync(targetDir, { recursive: true })
+  for (const file of preloadFiles) {
+    fs.copyFileSync(path.join(preloadSourceDir, file), path.join(targetDir, file))
+  }
+}
 
 /**
- * 生成 CommonJS preload 打包，保证 uTools 能直接执行 ESM 源码。
- * 生产构建时压缩以保证插件体积。
+ * 以明文 CommonJS 形式同步 preload 与其依赖（不打包、不压缩、不混淆），
+ * 构建时将完整 node_modules/tyme4ts 一并拷贝进 dist/node_modules/ 以符合 uTools 审核可读性要求。
  */
-const bundlePreload = () => ({
-  name: 'bundle-preload',
-  configureServer: async (server) => {
-    const context = await createEsbuildContext(
-      preloadBuildOptions(path.resolve('public/preload/services.js'), false),
-    )
-    await context.watch()
-    server.httpServer?.once('close', () => context.dispose())
+const syncPreload = () => ({
+  name: 'sync-preload',
+  configureServer: (server) => {
+    const publicPreloadDir = path.resolve('public/preload')
+    copyPlainPreload(publicPreloadDir)
+    server.watcher.add(preloadSourceDir)
+    const onChange = (changedPath) => {
+      if (path.resolve(changedPath).startsWith(preloadSourceDir)) {
+        copyPlainPreload(publicPreloadDir)
+      }
+    }
+    server.watcher.on('change', onChange)
+    server.watcher.on('add', onChange)
   },
-  closeBundle: async () => {
-    await esbuild(preloadBuildOptions(path.resolve('dist/preload/services.js'), true))
-    console.log('? preload/services.js bundled with tyme4ts')
+  closeBundle: () => {
+    copyPlainPreload(path.resolve('dist/preload'))
+    const tymeSrc = path.resolve('node_modules/tyme4ts')
+    const tymeDest = path.resolve('dist/node_modules/tyme4ts')
+    fs.rmSync(tymeDest, { recursive: true, force: true })
+    fs.mkdirSync(path.dirname(tymeDest), { recursive: true })
+    fs.cpSync(tymeSrc, tymeDest, { recursive: true })
+    console.log('✓ preload copied in plaintext with node_modules/tyme4ts')
   },
 })
 
@@ -90,10 +99,10 @@ const devApiProxy = (env) => ({
       if (path === '/search') {
         const keyword = (url.searchParams.get('q') || '').trim()
         if (!keyword) {
-          sendJson(res, 200, [])
+          sendJson(res, 200, { status: '1', count: '0', districts: [] })
           return
         }
-        target = `${AMAP_BASE}/assistant/inputtips?keywords=${encodeURIComponent(keyword)}&datatype=poi&output=JSON&key=${encodeURIComponent(key)}`
+        target = `${AMAP_BASE}/config/district?keywords=${encodeURIComponent(keyword)}&subdistrict=0&extensions=base&output=JSON&key=${encodeURIComponent(key)}`
       } else if (path === '/regeo') {
         const lon = Number(url.searchParams.get('lon'))
         const lat = Number(url.searchParams.get('lat'))
@@ -134,7 +143,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
 
   return {
-    plugins: [vue(), bundlePreload(), devApiProxy(env)],
+    plugins: [vue(), syncPreload(), devApiProxy(env)],
     build: {
       rollupOptions: {
         maxParallelFileOps: 3,

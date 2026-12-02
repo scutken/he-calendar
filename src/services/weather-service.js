@@ -5,12 +5,14 @@
 
 import { searchCity, getLocationByGeo, getForecastWeather, geocodeAddress, ApiError } from './weather-api.js'
 import {
-  parseLocationResults,
+  parseDistrictResults,
+  parseGeocodeResults,
   parseRegeo,
   parseCurrentWeather,
   parseDailyForecast,
   parseHourlyForecast
 } from './weather-models.js'
+import { loadChinaRegions, searchLocalRegions } from './china-regions.js'
 
 // ─── 自定义错误类 ────────────────────────────────────────────
 
@@ -97,22 +99,74 @@ export function describeWeatherError(error) {
 
 // ─── 业务函数 ────────────────────────────────────────────────
 
+const TOWNSHIP_QUERY_RE = /(镇|乡|街道|村|苏木)$/
+
+const mergeLocationResults = (primary, secondary) => {
+  const seen = new Set()
+  const out = []
+  for (const list of [primary, secondary]) {
+    for (const item of list || []) {
+      const dedupeKey = `${item.adcode || ''}:${item.name}`
+      if (seen.has(dedupeKey)) continue
+      seen.add(dedupeKey)
+      out.push(item)
+    }
+  }
+  return out
+}
+
 /**
- * 城市搜索（高德输入提示）
+ * 城市搜索（省市区县本地离线秒搜；乡镇/街道或未命中时走高德 15 万/月行政区域查询与地理编码兜底）
  * @param {string} query - 搜索关键词（城市 / 区县 / 乡镇）
- * @returns {Promise<Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string}>>}
- * @throws {WeatherError} 搜索失败时
+ * @param {{ remote?: boolean }} [options] - remote=true 时强制联机补充乡镇/街道结果
+ * @returns {Promise<Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string, adcode?: string, _source?: 'local'|'remote'}>>}
+ * @throws {WeatherError} 远端搜索失败且本地无结果时
  */
-export async function searchLocations(query) {
-  if (!query || query.trim().length < 2) {
+export async function searchLocations(query, options = {}) {
+  const q = String(query || '').trim()
+  if (q.length < 2) {
     return []
   }
 
+  const forceRemote = Boolean(options?.remote)
+  const localResults = await searchLocalRegions(q)
+  const looksLikeTownship = TOWNSHIP_QUERY_RE.test(q)
+
+  // 本地省市区县已命中且非乡镇词、未强制联网：直接返回，0 配额消耗
+  if (!forceRemote && localResults.length > 0 && !looksLikeTownship) {
+    return localResults.map(item => ({ ...item, _source: 'local' }))
+  }
+
   try {
-    const data = await searchCity(query.trim())
-    // 高德返回 { status, count, tips: [...] }，只取 tips 数组
-    return parseLocationResults(data?.tips)
+    const [{ adcodePathMap }, districtRaw] = await Promise.all([
+      loadChinaRegions(),
+      searchCity(q)
+    ])
+    const resolvePath = (adcode) =>
+      adcodePathMap.get(adcode)
+      || adcodePathMap.get(`${adcode.slice(0, 4)}00`)
+      || adcodePathMap.get(`${adcode.slice(0, 2)}0000`)
+      || null
+
+    let remoteResults = parseDistrictResults(districtRaw?.districts, resolvePath)
+
+    // 复合地名（如「高州大坡镇」）在 district 无结果时，用地理编码（同属 15 万/月）兜底
+    if (remoteResults.length === 0) {
+      const geoRaw = await geocodeAddress(q)
+      remoteResults = parseGeocodeResults(geoRaw?.geocodes)
+    }
+
+    const taggedRemote = remoteResults.map(item => ({ ...item, _source: 'remote' }))
+    const taggedLocal = localResults.map(item => ({ ...item, _source: 'local' }))
+
+    return looksLikeTownship
+      ? mergeLocationResults(taggedRemote, taggedLocal)
+      : mergeLocationResults(taggedLocal, taggedRemote)
   } catch (error) {
+    // 远端异常时若本地已有候选，降级返回本地结果
+    if (localResults.length > 0 && !forceRemote) {
+      return localResults.map(item => ({ ...item, _source: 'local' }))
+    }
     throw toWeatherError(error)
   }
 }
@@ -132,7 +186,11 @@ export async function resolveLocation(location) {
     return location
   }
 
-  const address = `${location.affiliation || ''}${location.name || ''}`.trim()
+  const affiliation = String(location.affiliation || '').trim()
+  const name = String(location.name || '').trim()
+  const address = (affiliation && name && affiliation.endsWith(name))
+    ? affiliation
+    : `${affiliation}${name}`.trim()
   if (!address) {
     throw new WeatherError('无法解析该地点的坐标', 'GEO_FAILED')
   }
@@ -145,7 +203,12 @@ export async function resolveLocation(location) {
   }
 
   const geocode = raw?.geocodes?.[0]
-  const [lon, lat] = String(geocode?.location || '').split(',').map(Number)
+  const rawLocation = geocode?.location
+  const parts = typeof rawLocation === 'string' && rawLocation.includes(',')
+    ? rawLocation.split(',').map(part => part.trim())
+    : []
+  const lon = parts.length === 2 && parts[0] ? Number(parts[0]) : Number.NaN
+  const lat = parts.length === 2 && parts[1] ? Number(parts[1]) : Number.NaN
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     throw new WeatherError('无法解析该地点的坐标', 'GEO_FAILED')
   }

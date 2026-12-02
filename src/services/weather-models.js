@@ -99,8 +99,24 @@ const roundInt = (value) => {
   return Math.round(num)
 }
 
+const parseCoordPair = (location) => {
+  if (typeof location !== 'string' || !location.includes(',')) {
+    return { lon: null, lat: null }
+  }
+  const parts = location.split(',').map(part => part.trim())
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { lon: null, lat: null }
+  }
+  const lon = Number(parts[0])
+  const lat = Number(parts[1])
+  if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+    return { lon: null, lat: null }
+  }
+  return { lon, lat }
+}
+
 /**
- * 解析高德输入提示结果
+ * 解析高德输入提示结果（保留向后兼容）
  * 行政区域（市/区/县/镇/乡/街道）优先展示；部分行政区划结果不带坐标，留待选中时再解析
  * @param {Array} tips - 高德 inputtips 的 tips 数组
  * @returns {Array<{name: string, locationKey: string, lat: number|null, lon: number|null, affiliation: string, adcode: string}>}
@@ -113,18 +129,119 @@ export function parseLocationResults(tips) {
   return tips
     .filter(item => item && item.adcode)
     .map(item => {
-      const [lon, lat] = String(item.location || '').split(',').map(Number)
-      const hasCoords = Number.isFinite(lat) && Number.isFinite(lon)
+      const { lon, lat } = parseCoordPair(item.location)
+      const hasCoords = lat !== null && lon !== null
       return {
         name: item.name || '',
         locationKey: `amap:${item.adcode}:${hasCoords ? `${lon},${lat}` : ''}`,
-        lat: hasCoords ? lat : null,
-        lon: hasCoords ? lon : null,
+        lat,
+        lon,
         affiliation: item.district || '',
         adcode: item.adcode || ''
       }
     })
     .sort((a, b) => Number(isAdministrative(b.name)) - Number(isAdministrative(a.name)))
+}
+
+const VIRTUAL_DISTRICT_ADCODES = new Set(['110100', '120100', '310100', '500100', '500200'])
+const DISTRICT_LEVEL_RANK = { city: 1, district: 2, street: 3, province: 4 }
+
+/**
+ * 解析高德行政区域查询（config/district）结果
+ * @param {Array} districts - 高德 district 接口返回的 districts 数组
+ * @param {(adcode: string) => {name: string, affiliation: string, fullPath: string, level: number}|null} [resolvePath]
+ * @returns {Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string, adcode: string}>}
+ */
+export function parseDistrictResults(districts, resolvePath) {
+  if (!Array.isArray(districts)) return []
+
+  return districts
+    .filter(item => item && item.name && item.level !== 'country' && !VIRTUAL_DISTRICT_ADCODES.has(String(item.adcode || '')))
+    .map(item => {
+      const { lon, lat } = parseCoordPair(item.center)
+      if (lat === null || lon === null) return null
+
+      const adcode = String(item.adcode || '')
+      const name = String(item.name || '').trim()
+      const ref = typeof resolvePath === 'function' ? resolvePath(adcode) : null
+      let affiliation = ''
+      if (ref) {
+        if (item.level === 'street') {
+          affiliation = ref.fullPath
+        } else if (ref.name === name) {
+          affiliation = ref.affiliation
+        } else {
+          affiliation = ref.fullPath
+        }
+      }
+
+      return {
+        name,
+        locationKey: `amap:${adcode}:${lon},${lat}`,
+        lat,
+        lon,
+        affiliation,
+        adcode,
+        _rank: DISTRICT_LEVEL_RANK[item.level] || 5
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => a._rank - b._rank)
+    .map(({ _rank, ...rest }) => rest)
+}
+
+/**
+ * 解析高德地理编码（geocode/geo）结果，用于复合地址（如「高州大坡镇」）兜底搜索
+ * @param {Array} geocodes
+ * @returns {Array<{name: string, locationKey: string, lat: number, lon: number, affiliation: string, adcode: string}>}
+ */
+export function parseGeocodeResults(geocodes) {
+  if (!Array.isArray(geocodes)) return []
+
+  const textOf = (val) => (typeof val === 'string' ? val.trim() : '')
+
+  return geocodes
+    .map(item => {
+      if (!item) return null
+      const { lon, lat } = parseCoordPair(item.location)
+      if (lat === null || lon === null) return null
+
+      const province = textOf(item.province)
+      const city = textOf(item.city)
+      const district = textOf(item.district)
+      const township = textOf(item.township)
+      const formatted = textOf(item.formatted_address)
+
+      const parts = []
+      for (const p of [province, city, district]) {
+        if (p && !parts.includes(p)) parts.push(p)
+      }
+      const prefix = parts.join('')
+
+      let name = township
+      let affiliation = prefix
+      if (!name && formatted && prefix && formatted.startsWith(prefix) && formatted.length > prefix.length) {
+        name = formatted.slice(prefix.length)
+      }
+      if (!name) {
+        name = district || city || province || formatted
+        if (parts.length > 0 && parts[parts.length - 1] === name) {
+          affiliation = parts.slice(0, -1).join('')
+        }
+      }
+      if (!name) return null
+
+      const adcode = textOf(item.adcode)
+      return {
+        name,
+        locationKey: `amap:${adcode}:${lon},${lat}`,
+        lat,
+        lon,
+        affiliation,
+        adcode
+      }
+    })
+    .filter(Boolean)
 }
 
 /**

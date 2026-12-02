@@ -5,15 +5,21 @@
  * - 天气：彩云天气（api.caiyunapp.com）
  * - 城市搜索 / 逆地理：高德地图 Web 服务（restapi.amap.com）
  *
- * 所有请求统一走自建代理（EdgeOne Edge Function / Vite dev middleware），
+ * 默认请求走自建代理（EdgeOne Edge Function / Vite dev middleware），
  * 密钥只保存在服务端，不下发到前端包。
- * 用户可在设置中填写自己的 token / key，通过请求头透传给代理，仅保存在本机。
+ * 用户可在设置中填写自己的 token / key（仅保存在本机）：
+ * - 网页端：受 CORS 限制，通过请求头透传给同源代理；
+ * - uTools 端：Electron 无 CORS 限制，填写自有 token / key 后直连彩云 / 高德官方接口。
  */
 
-const isUtoolsEnv = typeof window !== 'undefined' && !!window.utools
+const CAIYUN_BASE = 'https://api.caiyunapp.com/v2.6'
+const AMAP_BASE = 'https://restapi.amap.com/v3'
 
-/** 代理地址：uTools 里是本地页面，必须用绝对地址；网页端用同源相对地址 */
-const API_BASE = isUtoolsEnv ? 'https://cal.heshe.tech/api' : '/api'
+const isUtoolsEnv = () => typeof window !== 'undefined' && !!window.utools
+const isDev = Boolean(typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV)
+
+/** 代理地址：开发模式走本地 Vite 代理；uTools 正式环境走绝对地址；网页端用同源相对地址 */
+const getApiBase = () => (isDev ? '/api' : (isUtoolsEnv() ? 'https://cal.heshe.tech/api' : '/api'))
 
 /** 请求超时时间（毫秒） */
 const REQUEST_TIMEOUT = 15000
@@ -78,11 +84,12 @@ const buildHeaders = () => {
  */
 const classifyError = (status, payload) => {
   const text = String(payload?.error || payload?.info || payload?.message || '')
+  const infocode = String(payload?.infocode || '')
 
-  if (status === 429 || /rate\s*limit|too\s*many|frequen/i.test(text)) {
+  if (status === 429 || infocode === '10021' || /rate\s*limit|too\s*many|frequen|CUQPS/i.test(text)) {
     return new ApiError('请求过于频繁，请稍后重试', 'RATE_LIMITED', status)
   }
-  if (/quota|exceed|daily\s*limit|额度/i.test(text)) {
+  if (infocode === '10003' || infocode === '10044' || /quota|exceed|daily\s*limit|OVER_LIMIT|额度/i.test(text)) {
     return new ApiError('今日额度已用完', 'QUOTA', status)
   }
   if (/not\s*configured/i.test(text)) {
@@ -95,17 +102,18 @@ const classifyError = (status, payload) => {
 }
 
 /**
- * 统一请求方法，附带超时与错误分类
- * @param {string} path - 以 / 开头的代理路径
+ * 统一请求方法，附带超时、非 JSON 校验与错误分类
+ * @param {string} url - 完整请求地址或相对代理路径
+ * @param {Record<string, string>} [headers]
  * @returns {Promise<any>}
  */
-async function request(path) {
+async function requestJson(url, headers = { Accept: 'application/json' }) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
 
   try {
-    const response = await fetch(`${API_BASE}${path}`, {
-      headers: buildHeaders(),
+    const response = await fetch(url, {
+      headers,
       signal: controller.signal
     })
 
@@ -134,7 +142,7 @@ async function request(path) {
     return payload
   } catch (error) {
     if (error instanceof ApiError) throw error
-    if (error.name === 'AbortError') {
+    if (error?.name === 'AbortError') {
       throw new ApiError('请求超时，请稍后重试', 'TIMEOUT')
     }
     throw new ApiError('网络异常，请检查网络后重试', 'NETWORK')
@@ -144,11 +152,26 @@ async function request(path) {
 }
 
 /**
- * 城市搜索（高德输入提示）
+ * 代理请求封装
+ * @param {string} path - 以 / 开头的代理路径
+ * @returns {Promise<any>}
+ */
+async function request(path) {
+  return await requestJson(`${getApiBase()}${path}`, buildHeaders())
+}
+
+/**
+ * 行政区域查询（高德 config/district，属于基础 LBS 服务，15 万次/月）
  * @param {string} name - 城市 / 区县 / 乡镇关键词
- * @returns {Promise<Array>} 高德 inputtips 原始 tips
+ * @returns {Promise<object>} 高德 district 原始响应
  */
 export async function searchCity(name) {
+  const amapKey = getUserAmapKey()
+  if (isUtoolsEnv() && amapKey) {
+    return await requestJson(
+      `${AMAP_BASE}/config/district?keywords=${encodeURIComponent(name)}&subdistrict=0&extensions=base&output=JSON&key=${encodeURIComponent(amapKey)}`
+    )
+  }
   return await request(`/geo/search?q=${encodeURIComponent(name)}`)
 }
 
@@ -159,6 +182,12 @@ export async function searchCity(name) {
  * @returns {Promise<object>} 高德 regeo 原始响应
  */
 export async function getLocationByGeo(lat, lon) {
+  const amapKey = getUserAmapKey()
+  if (isUtoolsEnv() && amapKey) {
+    return await requestJson(
+      `${AMAP_BASE}/geocode/regeo?location=${lon},${lat}&extensions=base&output=JSON&key=${encodeURIComponent(amapKey)}`
+    )
+  }
   return await request(`/geo/regeo?lon=${lon}&lat=${lat}`)
 }
 
@@ -169,6 +198,12 @@ export async function getLocationByGeo(lat, lon) {
  * @returns {Promise<object>} 高德 geocode 原始响应
  */
 export async function geocodeAddress(address) {
+  const amapKey = getUserAmapKey()
+  if (isUtoolsEnv() && amapKey) {
+    return await requestJson(
+      `${AMAP_BASE}/geocode/geo?address=${encodeURIComponent(address)}&output=JSON&key=${encodeURIComponent(amapKey)}`
+    )
+  }
   return await request(`/geo/geocode?address=${encodeURIComponent(address)}`)
 }
 
@@ -179,5 +214,11 @@ export async function geocodeAddress(address) {
  * @returns {Promise<object>} 彩云原始响应
  */
 export async function getForecastWeather(lat, lon) {
+  const token = getUserCaiyunToken()
+  if (isUtoolsEnv() && token) {
+    return await requestJson(
+      `${CAIYUN_BASE}/${encodeURIComponent(token)}/${lon},${lat}/weather?lang=zh_CN&dailysteps=3&hourlysteps=24&alert=false`
+    )
+  }
   return await request(`/weather/current?lon=${lon}&lat=${lat}`)
 }
