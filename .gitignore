@@ -9,6 +9,8 @@ lerna-debug.log*
 
 node_modules
 dist
+!vendor/he-theme/dist/
+!vendor/he-theme/dist/**
 dist-ssr
 # 开发服务器同步的 CommonJS preload，源文件位于 src/preload/
 public/preload/services.js

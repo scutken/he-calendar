@@ -1,0 +1,11 @@
+/**
+ * @heshe/theme 可选在线字体切片层（中文网字计划 ZeoSeven Fonts · 国内高速 CDN，零 Google Fonts）。
+ * - 界面与展示：霞鹜文楷（LXGW WenKai，SIL OFL-1.1，按需 unicode-range woff2 切片）
+ * - 代码与等宽数字：Maple Mono NF CN（SIL OFL-1.1，圆角等宽连字，按需 woff2 切片）
+ *
+ * 按需引入：import '@heshe/theme/fonts.css';
+ * 不引入时，系统自动优雅回退至本机已安装字体或系统默认中文字体，完全不影响离线使用。
+ */
+
+@import url("https://fontsapi.zeoseven.com/292/main/result.css");
+@import url("https://fontsapi.zeoseven.com/442/main/result.css");

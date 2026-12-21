@@ -1,0 +1,108 @@
+{
+  "name": "@heshe/theme",
+  "version": "0.1.0",
+  "description": "合社主题系统：中国风 + 二十四节气，CSS 优先、零依赖、兼容 uTools / 原生 / Vue / Svelte",
+  "type": "module",
+  "sideEffects": [
+    "**/*.css",
+    "./src/auto.js",
+    "./src/picker.js"
+  ],
+  "main": "./src/index.js",
+  "types": "./types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./color": {
+      "types": "./types/color.d.ts",
+      "import": "./src/color.js"
+    },
+    "./solar-term": {
+      "types": "./types/solar-term.d.ts",
+      "import": "./src/solar-term.js"
+    },
+    "./presets": {
+      "types": "./types/presets.d.ts",
+      "import": "./src/presets.js"
+    },
+    "./textures": {
+      "types": "./types/textures.d.ts",
+      "import": "./src/textures.js"
+    },
+    "./storage": {
+      "types": "./types/storage.d.ts",
+      "import": "./src/storage.js"
+    },
+    "./tokens": {
+      "types": "./types/tokens.d.ts",
+      "import": "./src/tokens.js"
+    },
+    "./auto": {
+      "types": "./types/auto.d.ts",
+      "import": "./src/auto.js"
+    },
+    "./picker": {
+      "types": "./types/picker.d.ts",
+      "import": "./src/picker.js"
+    },
+    "./atmosphere": {
+      "types": "./types/atmosphere.d.ts",
+      "import": "./src/atmosphere.js"
+    },
+    "./vue": {
+      "types": "./types/vue.d.ts",
+      "import": "./src/vue.js"
+    },
+    "./svelte": {
+      "types": "./types/svelte.d.ts",
+      "import": "./src/svelte.js"
+    },
+    "./tailwind": {
+      "types": "./types/tailwind.d.ts",
+      "import": "./src/tailwind.js"
+    },
+    "./tokens.css": "./dist/tokens.css",
+    "./ui.css": "./dist/ui.css",
+    "./fonts.css": "./dist/fonts.css",
+    "./index.css": "./dist/index.css"
+  },
+  "files": [
+    "src",
+    "dist",
+    "types",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build-css.mjs",
+    "build:site": "node scripts/build-css.mjs && node scripts/build-site.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "demo": "node scripts/serve-demo.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scutken/he-theme.git"
+  },
+  "peerDependencies": {
+    "vue": ">=3.3.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "theme",
+    "css-variables",
+    "chinese-colors",
+    "solar-terms",
+    "utools",
+    "vue",
+    "svelte"
+  ],
+  "license": "MIT"
+}

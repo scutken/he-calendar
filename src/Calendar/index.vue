@@ -2,7 +2,9 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import dayjs from 'dayjs';
 import { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } from 'tyme4ts';
-import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X, Sparkles } from 'lucide-vue-next';
+import { useTheme } from '@heshe/theme/vue';
+import { createAtmosphere } from '@heshe/theme/atmosphere';
 import { projectConfig } from '../config';
 import { searchLocations, fetchWeatherData, autoLocateAndFetch, resolveLocation, describeWeatherError } from '../services/weather-service.js'
 import { getTempColor } from '../services/weather-models.js'
@@ -12,11 +14,27 @@ const props = defineProps(['enterAction', 'isPluginActive']);
 
 const currentMonth = ref(dayjs());
 const selectedDate = ref(dayjs());
-const currentTheme = ref('auto'); // 默认为智能主题
 const showYearPicker = ref(false);
 const showMonthPicker = ref(false);
 const showThemePicker = ref(false);
 const showSettings = ref(false);
+const showSolarPaletteDrawer = ref(false);
+const atmosphereCanvasRef = ref(null);
+let atmosphereCtrl = null;
+
+// @heshe/theme 三轴主题系统（明暗 × 宣笺/瓷釉/墨印质感 × 传统色谱/24节气/岁时节令）
+const theme = useTheme();
+const currentTheme = theme.paletteId;
+const colorMode = theme.mode;
+const isDarkMode = theme.isDark;
+const currentTexture = theme.texture;
+const availableTextures = theme.textures;
+const builtinPalettes = theme.palettes;
+const solarPalettesBySeason = theme.solarPalettesBySeason;
+const festivalPalettes = computed(() => theme.state.value.festivalPalettes || []);
+const motionEnabled = computed(() => theme.state.value.motion !== 'off');
+const activePaletteName = computed(() => theme.activePalette.value?.name || '');
+
 // 统一的存储工具函数：uTools 下只写 dbStorage（随账号同步），网页端只写 localStorage
 const getStorageItem = (key, defaultValue) => {
   if (window.utools && window.utools.dbStorage) {
@@ -34,9 +52,7 @@ const setStorageItem = (key, value) => {
   localStorage.setItem(key, value);
 };
 
-const colorMode = ref(getStorageItem('calendar-color-mode', 'auto')); // light, dark, auto
 const weekStartDay = ref(parseInt(getStorageItem('calendar-week-start', '0')));
-const previewTheme = ref(null);
 const yearPickerOffset = ref(0); // 年份选择器的偏移量
 
 // 节假日显示开关（四大分类，法定假日始终显示）
@@ -235,34 +251,6 @@ const selectedFestivalCount = computed(() => {
   return count;
 });
 
-// 24节气主题配色（基于中国传统色）
-const solarTermThemes = {
-  '立春': { name: '立春·春黄', color: '#E9BB4E', bgColor: '#fffbf0', accentColor: '#E9BB4E' },
-  '雨水': { name: '雨水·雨绿', color: '#8FCE95', bgColor: '#f0faf1', accentColor: '#6fb876' },
-  '惊蛰': { name: '惊蛰·桃红', color: '#F596AA', bgColor: '#fff5f7', accentColor: '#f47c97' },
-  '春分': { name: '春分·春蓝', color: '#8DB5D8', bgColor: '#f0f7fc', accentColor: '#6a9bc7' },
-  '清明': { name: '清明·桐绿', color: '#85B09A', bgColor: '#f0f7f3', accentColor: '#689b7f' },
-  '谷雨': { name: '谷雨·羽紫', color: '#A98BB5', bgColor: '#f7f3f9', accentColor: '#926fa3' },
-  '立夏': { name: '立夏·夏黄', color: '#F3C13A', bgColor: '#fffdf0', accentColor: '#e5b12e' },
-  '小满': { name: '小满·满红', color: '#ED6D46', bgColor: '#fff5f2', accentColor: '#e55a38' },
-  '芒种': { name: '芒种·麦黄', color: '#E9B96E', bgColor: '#fffdf5', accentColor: '#dda855' },
-  '夏至': { name: '夏至·星云', color: '#5F8C9F', bgColor: '#f0f6f8', accentColor: '#4a7a8d' },
-  '小暑': { name: '小暑·晨紫', color: '#9C89B8', bgColor: '#f7f5fa', accentColor: '#8774a6' },
-  '大暑': { name: '大暑·萤黑', color: '#374047', bgColor: '#f5f6f7', accentColor: '#5a6269' },
-  '立秋': { name: '立秋·蝉绿', color: '#8FB08A', bgColor: '#f5f9f4', accentColor: '#7a9e74' },
-  '处暑': { name: '处暑·谷蓝', color: '#7FA8C9', bgColor: '#f3f7fc', accentColor: '#6594b7' },
-  '白露': { name: '白露·鹟黄', color: '#F2BE45', bgColor: '#fffdf2', accentColor: '#e5b133' },
-  '秋分': { name: '秋分·秋紫', color: '#A07CAB', bgColor: '#f8f5f9', accentColor: '#8e6899' },
-  '寒露': { name: '寒露·菊红', color: '#DB8872', bgColor: '#fdf6f4', accentColor: '#cf7460' },
-  '霜降': { name: '霜降·柿红', color: '#DC6B3E', bgColor: '#fff5f1', accentColor: '#d05a2e' },
-  '立冬': { name: '立冬·冬黄', color: '#E0A626', bgColor: '#fffcf0', accentColor: '#d19820' },
-  '小雪': { name: '小雪·雪青', color: '#B8CDD1', bgColor: '#f7fbfc', accentColor: '#9fb9be' },
-  '大雪': { name: '大雪·雪白', color: '#E8E8E8', bgColor: '#fafafa', accentColor: '#a8a8a8' },
-  '冬至': { name: '冬至·冬蓝', color: '#5A7C99', bgColor: '#f3f6f9', accentColor: '#4a6a81' },
-  '小寒': { name: '小寒·寒青', color: '#6C8F9E', bgColor: '#f4f8f9', accentColor: '#5a7b89' },
-  '大寒': { name: '大寒·寒紫', color: '#6A5988', bgColor: '#f5f3f7', accentColor: '#584a73' },
-};
-
 const years = computed(() => {
   const currentYear = currentMonth.value.year();
   const start = currentYear - 100 + yearPickerOffset.value; // 前100年
@@ -291,249 +279,47 @@ const months = [
   { value: 11, label: '十二月' },
 ];
 
-const themes = [
-  { id: 'auto', name: '智能动态', color: 'linear-gradient(135deg, #8DB5D8 0%, #E9BB4E 100%)' },
-  { id: 'default', name: '素雅', color: '#A3D5E0' },
-  { id: 'ink', name: '水墨', color: '#111827' },
-  { id: 'red', name: '朱红', color: '#b91c1c' },
-  { id: 'gold', name: '鎏金', color: '#b45309' },
-  { id: 'cyan', name: '黛蓝', color: '#1e40af' },
-];
-
-// 获取当前节气（使用 tyme4ts）
-const getCurrentSolarTerm = () => {
-  const now = new Date();
-  const solarDay = SolarDay.fromYmd(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  // 获取当天的节气（如果有）
-  const term = solarDay.getTerm();
-  if (term) {
-    return term.getName();
-  }
-  // 获取上一个节气
-  const termDay = solarDay.getTermDay();
-  return termDay.getSolarTerm().getName();
-};
-
 // 获取当前节气对应的动态主题名称
 const dynamicThemeName = computed(() => {
-  const solarTerm = getCurrentSolarTerm();
-  const termTheme = solarTermThemes[solarTerm] || solarTermThemes['立春'];
-  return termTheme.name;
+  const autoItem = builtinPalettes.value.find((p) => p.id === 'auto');
+  return autoItem?.displayName || '四时流转';
 });
 
-// 判断当前是否处于深色模式
-const systemDarkMode = ref(false);
-
-const isDarkMode = computed(() => {
-  if (colorMode.value === 'auto') {
-    return systemDarkMode.value;
-  }
-  return colorMode.value === 'dark';
-});
-
-// 系统深色模式媒体查询对象
-const darkModeMediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-
-// 检测系统深色模式（使用 web 原生方式，uTools 官方推荐）
-const detectSystemDarkMode = () => {
-  return darkModeMediaQuery.matches;
-};
-
-// 系统主题变化处理函数
-const handleSystemThemeChange = (e) => {
-  if (colorMode.value === 'auto') {
-    systemDarkMode.value = e.matches;
-    applyTheme();
-  }
-};
-
-// 获取指定主题的配置
-const getThemeConfigById = (themeId) => {
-  const isDark = isDarkMode.value;
-  
-  if (themeId === 'auto') {
-    const solarTerm = getCurrentSolarTerm();
-    const termTheme = solarTermThemes[solarTerm] || solarTermThemes['立春'];
-    return {
-      id: 'auto',
-      primaryColor: termTheme.color,
-      bgColor: isDark ? '#1a1a1a' : termTheme.bgColor,
-      accentColor: termTheme.accentColor,
-      name: termTheme.name,
-    };
-  }
-  
-  const themeMap = {
-    'default': { primaryColor: '#A3D5E0', bgColor: isDark ? '#1a1a1a' : '#f9fafb', accentColor: '#7db4c4', name: '素雅' },
-    'ink': { primaryColor: isDark ? '#9ca3af' : '#111827', bgColor: isDark ? '#111827' : '#f3f4f6', accentColor: isDark ? '#6b7280' : '#374151', name: '水墨' },
-    'red': { primaryColor: '#b91c1c', bgColor: isDark ? '#1a1a1a' : '#fff1f2', accentColor: '#b91c1c', name: '朱红' },
-    'gold': { primaryColor: '#b45309', bgColor: isDark ? '#1a1a1a' : '#fffbeb', accentColor: '#b45309', name: '鎏金' },
-    'cyan': { primaryColor: '#1e40af', bgColor: isDark ? '#1a1a1a' : '#eff6ff', accentColor: '#1e40af', name: '黛蓝' },
-  };
-  
-  return themeMap[themeId] || themeMap['default'];
-};
-
-// 计算当前应用的主题（包含预览）
-const activeThemeConfig = computed(() => {
-  return getThemeConfigById(previewTheme.value || currentTheme.value);
-});
-
-// 计算已保存的主题配置
-const savedThemeConfig = computed(() => {
-  return getThemeConfigById(currentTheme.value);
+const isSolarOrFestivalLocked = computed(() => {
+  const id = currentTheme.value || '';
+  return id.startsWith('solar-') || id.startsWith('fest-') || id.startsWith('easter-');
 });
 
 const switchTheme = (themeId) => {
-  currentTheme.value = themeId;
-  setStorageItem('calendar-theme', themeId);
-  applyTheme();
-  showThemePicker.value = false; // 选中后隐藏选择列表
-};
-
-const parseColor = (color) => {
-  const value = color.trim();
-
-  if (value.startsWith('#')) {
-    let hex = value.slice(1);
-    if (hex.length === 3) {
-      hex = hex.split('').map(ch => ch + ch).join('');
-    }
-    const int = Number.parseInt(hex, 16);
-    return {
-      r: (int >> 16) & 255,
-      g: (int >> 8) & 255,
-      b: int & 255,
-      a: 1,
-    };
-  }
-
-  const match = value.match(/rgba?\(([^)]+)\)/i);
-  if (match) {
-    const [r, g, b, a = '1'] = match[1].split(',').map(part => part.trim());
-    return {
-      r: Number.parseFloat(r),
-      g: Number.parseFloat(g),
-      b: Number.parseFloat(b),
-      a: Number.parseFloat(a),
-    };
-  }
-
-  if (value === 'transparent') {
-    return { r: 0, g: 0, b: 0, a: 0 };
-  }
-
-  return { r: 0, g: 0, b: 0, a: 1 };
-};
-
-const toRgba = ({ r, g, b, a = 1 }) => `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${a.toFixed(3)})`;
-
-const mixColors = (color1, color2, weight = 0.5) => {
-  const c1 = typeof color1 === 'string' ? parseColor(color1) : color1;
-  const c2 = typeof color2 === 'string' ? parseColor(color2) : color2;
-  const w1 = Math.max(0, Math.min(1, weight));
-  const w2 = 1 - w1;
-
-  return toRgba({
-    r: c1.r * w1 + c2.r * w2,
-    g: c1.g * w1 + c2.g * w2,
-    b: c1.b * w1 + c2.b * w2,
-    a: c1.a * w1 + c2.a * w2,
-  });
-};
-
-const withAlpha = (color, alpha) => {
-  const parsed = typeof color === 'string' ? parseColor(color) : color;
-  return toRgba({ ...parsed, a: alpha });
-};
-
-// 主色填充元素的前景色：按底色亮度选择深/浅文字，避免浅色主题下白字看不清
-const readableOn = (color, dark = '#1f2937') => {
-  const { r, g, b } = typeof color === 'string' ? parseColor(color) : color;
-  const linear = (v) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  };
-  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  return luminance > 0.35 ? dark : '#ffffff';
-};
-
-// 应用主题
-const applyTheme = () => {
-  const theme = activeThemeConfig.value;
-  const savedTheme = savedThemeConfig.value;
-  const root = document.documentElement;
-  const isDark = isDarkMode.value;
-  
-  root.style.setProperty('--primary-color', theme.primaryColor);
-  root.style.setProperty('--on-primary', readableOn(theme.primaryColor));
-  root.style.setProperty('--bg-color', theme.bgColor);
-  root.style.setProperty('--accent-color', theme.accentColor);
-  root.style.setProperty('--saved-primary-color', savedTheme.primaryColor);
-
-  let textColor = '#1f2937';
-  let borderColor = 'rgba(0,0,0,0.06)';
-  let hoverBg = 'rgba(0,0,0,0.03)';
-  let panelBg = '#ffffff';
-  let secondaryText = '#6b7280';
-  
-  // 夜间模式变量
-  if (isDark) {
-    textColor = '#e5e7eb';
-    root.style.setProperty('--header-bg', '#1e1e1e');
-    root.style.setProperty('--cell-bg', '#262626');
-    borderColor = 'rgba(255,255,255,0.08)';
-    hoverBg = 'rgba(255,255,255,0.05)';
-    panelBg = '#1e1e1e';
-    secondaryText = '#9ca3af';
-    root.style.setProperty('--scrollbar-thumb', 'rgba(255,255,255,0.2)');
-    root.style.setProperty('--error-color', '#f87171');
-  } else {
-    root.style.setProperty('--header-bg', '#ffffff');
-    root.style.setProperty('--cell-bg', '#ffffff');
-    root.style.setProperty('--scrollbar-thumb', 'rgba(0,0,0,0.1)');
-    root.style.setProperty('--error-color', '#dc2626');
-  }
-
-  root.style.setProperty('--text-color', textColor);
-  root.style.setProperty('--border-color', borderColor);
-  root.style.setProperty('--hover-bg', hoverBg);
-  root.style.setProperty('--panel-bg', panelBg);
-  root.style.setProperty('--secondary-text', secondaryText);
-
-  const almanacLine = mixColors(theme.accentColor, borderColor, 0.18);
-  const almanacSoftLine = mixColors(theme.accentColor, borderColor, 0.08);
-
-  root.style.setProperty('--almanac-line', almanacLine);
-  root.style.setProperty('--almanac-soft-line', almanacSoftLine);
-  root.style.setProperty('--almanac-soft-divider', withAlpha(almanacSoftLine, 0.7));
-  root.style.setProperty('--almanac-tint', mixColors(theme.primaryColor, panelBg, 0.04));
-  root.style.setProperty('--almanac-strong-tint', mixColors(theme.accentColor, panelBg, 0.06));
-  root.style.setProperty('--almanac-gold', mixColors(theme.accentColor, textColor, 0.58));
-  root.style.setProperty('--almanac-gold-soft', mixColors(theme.accentColor, secondaryText, 0.32));
-  root.style.setProperty('--almanac-shadow-color', withAlpha(theme.accentColor, 0.025));
-  root.style.setProperty('--almanac-text-shadow-color', withAlpha(theme.accentColor, 0.1));
-  root.style.setProperty('--almanac-board-bg', mixColors(theme.accentColor, panelBg, 0.015));
-  root.style.setProperty('--almanac-ganzhi-bg', withAlpha(theme.accentColor, 0.025));
-  root.style.setProperty('--almanac-shichen-grid', withAlpha(almanacSoftLine, 0.45));
-  root.style.setProperty('--almanac-shichen-ji-bg', mixColors(theme.accentColor, panelBg, 0.08));
-  root.style.setProperty('--almanac-shichen-active-ji-bg', mixColors(theme.accentColor, panelBg, 0.14));
-  root.style.setProperty('--almanac-shichen-current-bg', mixColors(theme.accentColor, panelBg, 0.12));
-  root.style.setProperty('--almanac-shichen-active-xiong-bg', isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)');
-  root.style.setProperty('--almanac-detail-bg', mixColors(theme.accentColor, panelBg, 0.02));
-  root.style.setProperty('--almanac-luck-ji-bg', withAlpha(theme.accentColor, 0.065));
-  root.style.setProperty('--almanac-luck-xiong-bg', withAlpha(theme.accentColor, 0.03));
-  // 节日标签背景（替代 color-mix，保证 uTools 兼容性）
-  root.style.setProperty('--festival-item-bg', withAlpha(theme.primaryColor, 0.15));
-  root.style.setProperty('--festival-item-hover-bg', withAlpha(theme.primaryColor, 0.25));
-  root.style.setProperty('--festival-item-type-bg', withAlpha(theme.primaryColor, 0.20));
-  root.style.setProperty('--festival-card-type-bg', withAlpha(theme.primaryColor, 0.20));
+  theme.setPalette(themeId);
+  showThemePicker.value = false;
 };
 
 const switchColorMode = (mode) => {
-  colorMode.value = mode;
-  setStorageItem('calendar-color-mode', mode);
-  applyTheme();
+  theme.setMode(mode);
+};
+
+const switchTexture = (textureId) => {
+  theme.setTexture(textureId);
+};
+
+const toggleMotion = () => {
+  theme.manager.toggleMotion();
+};
+
+const setPreviewPalette = (paletteId) => {
+  theme.setPreview(paletteId);
+};
+
+const clearPreviewPalette = () => {
+  theme.clearPreview();
+};
+
+const syncAtmosphere = () => {
+  if (!atmosphereCtrl) return;
+  const pluginActive = props.isPluginActive !== false;
+  atmosphereCtrl.setEnabled(motionEnabled.value && pluginActive);
+  atmosphereCtrl.setScene(theme.activePalette.value, isDarkMode.value);
 };
 
 // Generate calendar days
@@ -684,6 +470,10 @@ const selectMonth = (monthValue) => {
 const toggleYearPicker = () => {
   showYearPicker.value = !showYearPicker.value;
   showMonthPicker.value = false;
+  showThemePicker.value = false;
+  showSettings.value = false;
+  showFestivalList.value = false;
+  closeFestivalCard();
   
   if (showYearPicker.value) {
     // 打开时，让当前年份在页面中间（第6-7个位置）
@@ -699,6 +489,10 @@ const toggleYearPicker = () => {
 const toggleMonthPicker = () => {
   showMonthPicker.value = !showMonthPicker.value;
   showYearPicker.value = false;
+  showThemePicker.value = false;
+  showSettings.value = false;
+  showFestivalList.value = false;
+  closeFestivalCard();
 };
 
 const setWeekStartDay = (day) => {
@@ -1513,6 +1307,8 @@ const toggleSettings = () => {
     showYearPicker.value = false;
     showMonthPicker.value = false;
     showThemePicker.value = false;
+    showFestivalList.value = false;
+    closeFestivalCard();
   }
 };
 
@@ -1523,6 +1319,9 @@ const toggleThemePicker = () => {
     showMonthPicker.value = false;
     showSettings.value = false;
     showFestivalList.value = false;
+    closeFestivalCard();
+  } else {
+    clearPreviewPalette();
   }
 };
 
@@ -1531,7 +1330,7 @@ const closePickers = () => {
   showMonthPicker.value = false;
   showSettings.value = false;
   showThemePicker.value = false;
-  previewTheme.value = null;
+  clearPreviewPalette();
   yearPickerOffset.value = 0;
 };
 
@@ -2051,9 +1850,9 @@ const handleGlobalClick = (e) => {
   }
 };
 
-watch([isDarkMode, activeThemeConfig], () => {
-  applyTheme();
-}, { deep: true });
+watch([() => theme.activePalette.value, isDarkMode, motionEnabled, () => props.isPluginActive], () => {
+  syncAtmosphere();
+});
 
 watch(showSettings, (open) => {
   if (!open) {
@@ -2073,23 +1872,20 @@ watch(() => props.isPluginActive, (active) => {
 });
 
 onMounted(() => {
-  const savedTheme = getStorageItem('calendar-theme', 'auto');
-  currentTheme.value = savedTheme;
-  
-  // 初始化系统深色模式检测
-  systemDarkMode.value = detectSystemDarkMode();
-  applyTheme();
-  
+  if (atmosphereCanvasRef.value) {
+    atmosphereCtrl = createAtmosphere(atmosphereCanvasRef.value, {
+      enabled: motionEnabled.value && props.isPluginActive !== false,
+    });
+    syncAtmosphere();
+  }
+
   if (props.enterAction && props.enterAction.code === 'calendar') {
     // Already set by default ref
   }
 
   // 网页版添加全局点击监听
   window.addEventListener('click', handleGlobalClick);
-  
-  // 监听系统主题变化（web 原生方式，uTools 官方推荐）
-  darkModeMediaQuery.addEventListener('change', handleSystemThemeChange);
-  
+
   // 获取天气数据（多城市）
   if (showWeather.value) {
     weatherLocations.value = getSavedWeatherLocations();
@@ -2114,20 +1910,27 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('click', handleGlobalClick);
-  darkModeMediaQuery.removeEventListener('change', handleSystemThemeChange);
+  if (atmosphereCtrl) {
+    atmosphereCtrl.destroy();
+    atmosphereCtrl = null;
+  }
   onCityDragEnd();
   cancelHideWeatherCard();
   cancelPendingLocationSearch();
 });
-
-// 监听主题变化
-watch(activeThemeConfig, () => {
-  applyTheme();
-});
 </script>
 
 <template>
-  <div class="calendar-container" :class="['theme-' + currentTheme, isDarkMode ? 'dark-mode' : 'light-mode']" :data-mode="isDarkMode ? 'dark' : 'light'">
+  <div
+    class="calendar-container"
+    :class="['theme-' + currentTheme, 'texture-' + currentTexture, isDarkMode ? 'dark-mode' : 'light-mode']"
+    :data-mode="isDarkMode ? 'dark' : 'light'"
+    :data-texture="currentTexture"
+  >
+    <!-- 墨印模式顶丝点睛 -->
+    <div class="he-ribbon" aria-hidden="true"></div>
+    <!-- 精选节气与岁时天象微景画布 -->
+    <canvas ref="atmosphereCanvasRef" class="calendar-atmosphere" aria-hidden="true"></canvas>
     <!-- Header -->
     <header class="calendar-header">
       <div class="current-info" @click.stop>
@@ -2355,51 +2158,150 @@ watch(activeThemeConfig, () => {
         
         <div class="theme-picker">
           <button @click.stop="toggleThemePicker" class="icon-btn theme-trigger" :class="{ active: showThemePicker }"
-                  title="主题与配色" aria-label="主题与配色">
+                  title="合社色谱 · 主题与质感" aria-label="合社色谱 · 主题与质感">
             <Palette :size="20" class="theme-icon" />
           </button>
-          <div v-if="showThemePicker" class="theme-options shadow-lg" @click.stop>
-            <div class="color-mode-switch">
-              <button 
-                class="mode-btn" 
-                :class="{ active: colorMode === 'light' }" 
+          <div v-if="showThemePicker" class="theme-options shadow-lg" @click.stop @wheel.stop @mouseleave="clearPreviewPalette">
+            <!-- 当前色签 + 天象微景开关 -->
+            <div class="theme-popover-head">
+              <span class="theme-current-label" :title="activePaletteName">{{ activePaletteName }}</span>
+              <button
+                type="button"
+                class="motion-chip"
+                :class="{ active: motionEnabled }"
+                @click="toggleMotion"
+                title="精选节气与节令天象动效开关"
+              >
+                <Sparkles :size="12" />
+                <span>{{ motionEnabled ? '天象·开' : '天象·关' }}</span>
+              </button>
+            </div>
+
+            <!-- 第一轴：明暗 -->
+            <div class="color-mode-switch" role="group" aria-label="明暗模式">
+              <button
+                type="button"
+                class="mode-btn"
+                :class="{ active: colorMode === 'light' }"
                 @click="switchColorMode('light')"
                 title="日间模式"
               >
-                <Sun :size="16" />
+                <Sun :size="14" />
+                <span>昼</span>
               </button>
-              <button 
-                class="mode-btn" 
-                :class="{ active: colorMode === 'dark' }" 
+              <button
+                type="button"
+                class="mode-btn"
+                :class="{ active: colorMode === 'dark' }"
                 @click="switchColorMode('dark')"
                 title="夜间模式"
               >
-                <Moon :size="16" />
+                <Moon :size="14" />
+                <span>夜</span>
               </button>
-              <button 
-                class="mode-btn" 
-                :class="{ active: colorMode === 'auto' }" 
+              <button
+                type="button"
+                class="mode-btn"
+                :class="{ active: colorMode === 'auto' }"
                 @click="switchColorMode('auto')"
                 title="跟随系统"
               >
-                <Monitor :size="16" />
+                <Monitor :size="14" />
+                <span>随天</span>
               </button>
             </div>
+
+            <!-- 第二轴：三境质感 -->
+            <div class="texture-switch" role="group" aria-label="三境材质">
+              <button
+                v-for="tex in availableTextures"
+                :key="tex.id"
+                type="button"
+                class="texture-btn"
+                :class="{ active: currentTexture === tex.id }"
+                :title="tex.subtitle"
+                @click="switchTexture(tex.id)"
+              >
+                {{ tex.name }}
+              </button>
+            </div>
+
             <div class="settings-separator"></div>
-            <div 
-              v-for="t in themes" 
-              :key="t.id" 
-              class="theme-option-item"
-              @click="switchTheme(t.id)"
-              @mouseenter="previewTheme = t.id"
-              @mouseleave="previewTheme = null"
-            >
-              <div 
-                :style="{ background: t.color }"
-                class="theme-dot"
+
+            <!-- 第三轴：传统九色（四时流转 + 8 套经典色） -->
+            <div class="palette-grid" role="group" aria-label="传统色谱">
+              <button
+                v-for="t in builtinPalettes"
+                :key="t.id"
+                type="button"
+                class="palette-tile"
                 :class="{ active: currentTheme === t.id }"
-              ></div>
-              <span class="theme-name">{{ t.id === 'auto' ? dynamicThemeName : t.name }}</span>
+                :title="t.id === 'auto' ? `四时流转 · ${dynamicThemeName}` : `${t.displayName}${t.note ? ' · ' + t.note : ''}`"
+                @click="switchTheme(t.id)"
+                @mouseenter="setPreviewPalette(t.id)"
+                @mouseleave="clearPreviewPalette"
+              >
+                <span class="palette-dot" :style="{ background: t.swatch }">
+                  <span v-if="t.seal" class="palette-seal" :style="{ background: t.seal }"></span>
+                </span>
+                <span class="palette-tile-name">{{ t.id === 'auto' ? '四时流转' : (t.id === 'ink' ? '水墨' : t.displayName) }}</span>
+              </button>
+            </div>
+
+            <div class="settings-separator"></div>
+
+            <!-- 折叠抽屉：二十四节气与岁时节令直选 -->
+            <button
+              type="button"
+              class="solar-drawer-toggle"
+              :class="{ active: isSolarOrFestivalLocked }"
+              @click="showSolarPaletteDrawer = !showSolarPaletteDrawer"
+            >
+              <span>二十四节气与岁时节令</span>
+              <span class="solar-drawer-meta">{{ isSolarOrFestivalLocked ? activePaletteName : '' }}</span>
+              <span class="expand-icon">{{ showSolarPaletteDrawer ? '▲' : '▼' }}</span>
+            </button>
+
+            <div v-if="showSolarPaletteDrawer" class="solar-drawer-body">
+              <div v-for="group in solarPalettesBySeason" :key="group.season" class="solar-season-group">
+                <div class="solar-season-label">{{ group.season }} · 六气</div>
+                <div class="solar-chip-grid">
+                  <button
+                    v-for="item in group.items"
+                    :key="item.id"
+                    type="button"
+                    class="solar-chip"
+                    :class="{ active: currentTheme === item.id }"
+                    :title="`${item.name} · ${item.phenology}`"
+                    @click="switchTheme(item.id)"
+                    @mouseenter="setPreviewPalette(item.id)"
+                    @mouseleave="clearPreviewPalette"
+                  >
+                    <span class="solar-chip-dot" :style="{ background: item.swatch }"></span>
+                    <span class="solar-chip-name">{{ item.term }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="festivalPalettes.length" class="solar-season-group">
+                <div class="solar-season-label">岁时节令</div>
+                <div class="festival-chip-grid">
+                  <button
+                    v-for="fest in festivalPalettes"
+                    :key="fest.id"
+                    type="button"
+                    class="solar-chip"
+                    :class="{ active: currentTheme === fest.id }"
+                    :title="`${fest.name} · ${fest.note}`"
+                    @click="switchTheme(fest.id)"
+                    @mouseenter="setPreviewPalette(fest.id)"
+                    @mouseleave="clearPreviewPalette"
+                  >
+                    <span class="solar-chip-dot" :style="{ background: fest.swatch }"></span>
+                    <span class="solar-chip-name">{{ fest.name.split('·')[0] }}</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -2820,36 +2722,63 @@ watch(activeThemeConfig, () => {
 
 <style scoped>
 .calendar-container {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   background-color: var(--bg-color);
   color: var(--text-color);
-  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--he-font-body, "PingFang SC", "Microsoft YaHei", sans-serif);
   overflow: hidden;
   user-select: none;
   --rest-color: #ef4444;
   --work-color: #6b7280;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.he-ribbon {
+  height: var(--he-ribbon-height, 0px);
+  background: var(--he-ink, var(--primary-color));
+  flex-shrink: 0;
+  position: relative;
+  z-index: 12;
+  transition: height 0.2s ease, background-color 0.25s ease;
+}
+
+.calendar-atmosphere {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
 }
 
 .calendar-header {
+  position: relative;
+  z-index: 10;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
   padding: 12px 20px;
   background-color: var(--header-bg);
-  border-bottom: 1px solid var(--border-color);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+  border-bottom: var(--he-border-width, 1px) solid var(--border-color);
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-sm, 0 2px 4px rgba(0,0,0,0.02));
+  transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
 .year-month {
+  font-family: var(--he-font-display, var(--he-font-body));
   font-size: 1.25rem;
   font-weight: 600;
-  color: var(--primary-color);
+  color: var(--he-ink, var(--primary-color));
   cursor: pointer;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--he-radius-sm, 6px);
+  border: 1px solid transparent;
   transition: all 0.2s;
   margin-right: 4px;
   white-space: nowrap;
@@ -2862,7 +2791,8 @@ watch(activeThemeConfig, () => {
 
 .year-month.active {
   background-color: var(--primary-color);
-  color: #ffffff;
+  color: var(--on-primary, #ffffff);
+  border-color: var(--he-primary-border, transparent);
 }
 
 .day-diff {
@@ -2871,7 +2801,7 @@ watch(activeThemeConfig, () => {
   margin-left: 8px;
   padding: 2px 8px;
   background-color: var(--hover-bg);
-  border-radius: 4px;
+  border-radius: var(--he-radius-sm, 4px);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -2890,11 +2820,13 @@ watch(activeThemeConfig, () => {
   left: 50%;
   transform: translateX(-50%);
   background: var(--panel-bg);
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  border-radius: var(--he-radius-md, 8px);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-lg, 0 4px 12px rgba(0,0,0,0.15));
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
   z-index: 200;
   min-width: 120px;
-  border: 1px solid var(--border-color);
+  border: var(--he-border-width, 1px) solid var(--border-color);
 }
 
 .year-picker {
@@ -2916,7 +2848,8 @@ watch(activeThemeConfig, () => {
   padding: 8px 10px;
   text-align: center;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--he-radius-sm, 6px);
+  border: 1px solid transparent;
   transition: all 0.2s;
   font-size: 0.9rem;
   color: var(--text-color);
@@ -2929,7 +2862,8 @@ watch(activeThemeConfig, () => {
 
 .picker-item.active {
   background-color: var(--primary-color);
-  color: #ffffff;
+  color: var(--on-primary, #ffffff);
+  border-color: var(--he-primary-border, transparent);
   font-weight: 600;
 }
 
@@ -2942,11 +2876,11 @@ watch(activeThemeConfig, () => {
 
 .icon-btn, .text-btn {
   background: none;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border: var(--he-border-width, 1px) solid var(--border-color);
+  border-radius: var(--he-radius-sm, 6px);
   padding: 4px 8px;
   cursor: pointer;
-  color: var(--primary-color);
+  color: var(--he-ink, var(--primary-color));
   transition: all 0.2s;
   display: flex;
   align-items: center;
@@ -2957,12 +2891,12 @@ watch(activeThemeConfig, () => {
 
 .icon-btn:hover, .text-btn:hover {
   background-color: var(--hover-bg);
-  border-color: var(--primary-color);
+  border-color: var(--he-ink, var(--primary-color));
 }
 
 .icon-btn.active, .icon-btn:hover {
   background-color: var(--hover-bg);
-  border-color: var(--primary-color);
+  border-color: var(--he-ink, var(--primary-color));
 }
 
 /* .theme-trigger 统一使用 .icon-btn 的颜色定义，无需额外样式 */
@@ -2977,96 +2911,288 @@ watch(activeThemeConfig, () => {
   position: absolute;
   top: calc(100% + 12px);
   right: 0;
+  width: 276px;
+  max-height: min(calc(100vh - 140px), 520px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   background: var(--panel-bg);
-  padding: 8px;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  padding: 12px;
+  border-radius: var(--he-radius-md, 12px);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-lg, 0 8px 24px rgba(0,0,0,0.16));
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  z-index: 100;
-  border: 1px solid var(--border-color);
-  min-width: 140px;
+  gap: 8px;
+  z-index: 300;
+  border: var(--he-border-width, 1px) solid var(--border-color);
 }
 
-.color-mode-switch {
-  display: flex;
-  gap: 4px;
-  padding: 2px;
-  background: var(--hover-bg);
-  border-radius: 8px;
-  margin-bottom: 4px;
+.theme-options::-webkit-scrollbar {
+  width: 4px;
 }
 
-.mode-btn {
-  flex: 1;
+.theme-options::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb, rgba(0, 0, 0, 0.14));
+  border-radius: 2px;
+}
+
+.theme-options::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.theme-popover-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 6px;
-  border: none;
-  background: none;
-  border-radius: 6px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-current-label {
+  font-family: var(--he-font-display, var(--he-font-body));
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--he-ink, var(--text-color));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.motion-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--he-radius-badge, 999px);
+  border: 1px solid var(--border-color);
+  background: var(--hover-bg);
+  color: var(--secondary-text);
+  font-size: 0.68rem;
+  line-height: 1.2;
   cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s;
+}
+
+.motion-chip:hover {
+  border-color: var(--he-ink, var(--primary-color));
+  color: var(--text-color);
+}
+
+.motion-chip.active {
+  background: var(--he-primary-soft, var(--hover-bg));
+  border-color: var(--he-ink, var(--primary-color));
+  color: var(--he-ink, var(--primary-color));
+  font-weight: 500;
+}
+
+.color-mode-switch,
+.texture-switch {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--hover-bg);
+  border-radius: var(--he-radius-sm, 8px);
+}
+
+.mode-btn,
+.texture-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: var(--he-radius-sm, 6px);
+  cursor: pointer;
+  font-size: 0.76rem;
   color: var(--secondary-text);
   transition: all 0.2s;
 }
 
-.mode-btn:hover {
-  background: rgba(255,255,255,0.1);
+.mode-btn:hover,
+.texture-btn:hover {
+  color: var(--text-color);
+  background: var(--he-primary-soft, rgba(255,255,255,0.08));
 }
 
-.mode-btn.active {
+.mode-btn.active,
+.texture-btn.active {
   background: var(--panel-bg);
-  color: var(--primary-color);
-  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+  color: var(--he-ink, var(--primary-color));
+  border-color: var(--border-color);
+  font-weight: 600;
+  box-shadow: var(--he-shadow-sm, 0 1px 3px rgba(0,0,0,0.08));
 }
 
-/* 移除悬停触发逻辑 */
-.theme-picker::after {
-  display: none;
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
 }
 
-/* .theme-options:hover 保持显示由 v-if 控制，无需悬停样式 */
-
-.theme-dot {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 2px solid transparent;
+.palette-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 4px 6px;
+  border-radius: var(--he-radius-sm, 8px);
+  border: 1px solid transparent;
+  background: transparent;
   cursor: pointer;
-  transition: all 0.2s;
-  background: var(--dot-bg, #ccc);
+  transition: background-color 0.18s, border-color 0.18s, transform 0.18s;
+}
+
+.palette-tile:hover {
+  background: var(--hover-bg);
+  transform: translateY(-1px);
+}
+
+.palette-tile.active {
+  background: var(--he-primary-soft, var(--hover-bg));
+  border-color: var(--he-ink, var(--primary-color));
+}
+
+.palette-dot {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.35);
   flex-shrink: 0;
 }
 
-.theme-option-item {
+.palette-seal {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--panel-bg);
+}
+
+.palette-tile-name {
+  font-size: 0.72rem;
+  line-height: 1.2;
+  color: var(--text-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.palette-tile.active .palette-tile-name {
+  color: var(--he-ink, var(--primary-color));
+  font-weight: 600;
+}
+
+.solar-drawer-toggle {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: var(--he-radius-sm, 6px);
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: 0.74rem;
   cursor: pointer;
-  border-radius: 6px;
-  transition: background-color 0.2s;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.solar-drawer-toggle:hover,
+.solar-drawer-toggle.active {
+  background: var(--hover-bg);
+  color: var(--he-ink, var(--text-color));
+}
+
+.solar-drawer-meta {
+  margin-left: auto;
+  font-size: 0.68rem;
+  color: var(--he-ink, var(--primary-color));
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
 }
 
-.theme-option-item:hover {
-  background-color: var(--hover-bg);
+.solar-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 2px;
 }
 
-.theme-name {
-  font-size: 0.85rem;
+.solar-season-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.solar-season-label {
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--secondary-text);
+  letter-spacing: 0.04em;
+}
+
+.solar-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.festival-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+
+.solar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: var(--he-radius-sm, 6px);
+  border: 1px solid var(--border-color);
+  background: var(--cell-bg);
   color: var(--text-color);
+  font-size: 0.7rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+  min-width: 0;
 }
 
-.theme-dot:hover {
-  transform: scale(1.15);
+.solar-chip:hover {
+  border-color: var(--he-ink, var(--primary-color));
+  background: var(--hover-bg);
 }
 
-.theme-dot.active {
-  border: 2px solid white;
-  box-shadow: 0 0 0 2px var(--saved-primary-color);
+.solar-chip.active {
+  border-color: var(--he-ink, var(--primary-color));
+  background: var(--he-primary-soft, var(--hover-bg));
+  color: var(--he-ink, var(--primary-color));
+  font-weight: 600;
+}
+
+.solar-chip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.solar-chip-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-wrapper {
@@ -3078,15 +3204,18 @@ watch(activeThemeConfig, () => {
   top: calc(100% + 12px);
   right: 0;
   width: 232px;
-  max-height: calc(100vh - 76px);
+  max-height: min(calc(100vh - 140px), 520px);
   overflow-y: auto;
   /* 预留滚动条位置，避免内容出现/消失时面板整体晃动 */
   scrollbar-gutter: stable;
   background: var(--panel-bg);
-  border-radius: 12px;
+  border-radius: var(--he-radius-md, 12px);
   padding: 14px;
   z-index: 300;
-  border: 1px solid var(--border-color);
+  border: var(--he-border-width, 1px) solid var(--border-color);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.1));
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -3183,8 +3312,8 @@ watch(activeThemeConfig, () => {
 
 .option-btn.active {
   background: var(--panel-bg);
-  color: var(--primary-color);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  color: var(--he-ink, var(--primary-color));
+  box-shadow: var(--he-shadow-sm, 0 1px 3px rgba(0,0,0,0.1));
 }
 
 .settings-separator {
@@ -3223,7 +3352,7 @@ watch(activeThemeConfig, () => {
 }
 
 .about-item.link-item:hover .link-text {
-  color: var(--primary-color);
+  color: var(--he-ink, var(--primary-color));
   text-decoration: underline;
 }
 
@@ -3233,15 +3362,17 @@ watch(activeThemeConfig, () => {
 
 .icon-btn.active {
   background-color: var(--hover-bg);
-  border-color: var(--primary-color);
-  color: var(--primary-color);
+  border-color: var(--he-ink, var(--primary-color));
+  color: var(--he-ink, var(--primary-color));
 }
 
 .shadow-lg {
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--he-shadow-lg, 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05));
 }
 
 .main-content {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1;
   overflow: hidden;
@@ -3260,7 +3391,7 @@ watch(activeThemeConfig, () => {
   text-align: center;
   margin-bottom: 8px;
   font-weight: 600;
-  color: var(--primary-color);
+  color: var(--he-ink, var(--primary-color));
 }
 
 .grid-stage {
@@ -3326,7 +3457,7 @@ watch(activeThemeConfig, () => {
 
 .day-cell {
   background-color: var(--cell-bg);
-  border-radius: 8px;
+  border-radius: var(--he-radius-sm, 8px);
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -3335,29 +3466,41 @@ watch(activeThemeConfig, () => {
   cursor: pointer;
   position: relative;
   transition: all 0.2s;
-  border: 1px solid transparent;
+  border: var(--he-border-width, 1px) solid transparent;
+  box-shadow: var(--he-surface-highlight, none);
+}
+
+.texture-seal .day-cell {
+  border-color: var(--border-color);
+}
+
+.texture-porcelain .day-cell {
+  border-color: var(--border-color);
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
 }
 
 .day-cell:hover {
   background-color: var(--hover-bg);
   transform: translateY(-2px);
-  box-shadow: 0 4px 8px rgba(0,0,0,0.05);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-sm, 0 4px 8px rgba(0,0,0,0.05));
 }
 
 .day-cell.selected {
-  border-color: var(--primary-color);
-  background-color: var(--hover-bg);
+  border-color: var(--he-ink, var(--primary-color));
+  background-color: var(--he-primary-soft, var(--hover-bg));
 }
 
 .day-cell.today {
   background-color: var(--primary-color);
-  box-shadow: 0 4px 12px var(--primary-color);
+  border-color: var(--he-primary-border, var(--primary-color));
+  box-shadow: var(--he-shadow-md, 0 4px 12px var(--he-primary-soft));
   z-index: 1;
 }
 
 .day-cell.today .solar-day,
 .day-cell.today .lunar-day {
-  color: #ffffff !important;
+  color: var(--on-primary, #ffffff) !important;
 }
 
 .day-cell.other-month {
@@ -3407,8 +3550,10 @@ watch(activeThemeConfig, () => {
 .almanac-panel {
   width: 280px;
   background-color: var(--panel-bg);
-  border-left: none;
-  box-shadow: -1px 0 0 var(--almanac-soft-line);
+  border-left: var(--he-border-width, 1px) solid var(--almanac-soft-line);
+  box-shadow: var(--he-surface-highlight, none);
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -3443,6 +3588,7 @@ watch(activeThemeConfig, () => {
 }
 
 .big-day {
+  font-family: var(--he-font-display, var(--he-font-body));
   font-size: 3rem;
   font-weight: 700;
   line-height: 1;
@@ -3477,10 +3623,11 @@ watch(activeThemeConfig, () => {
   display: flex;
   flex-direction: column;
   gap: 0;
-  border-radius: 12px;
+  border-radius: var(--he-radius-md, 12px);
+  border: var(--he-border-width, 1px) solid var(--almanac-soft-line);
   overflow: hidden;
   background: var(--almanac-board-bg);
-  box-shadow: none;
+  box-shadow: var(--he-surface-highlight, none);
 }
 
 .yi-ji {
@@ -3798,12 +3945,13 @@ watch(activeThemeConfig, () => {
 }
 
 .festival-tag:hover {
-  border-color: var(--primary-color);
+  border-color: var(--he-ink, var(--primary-color));
 }
 
 .festival-tag.active {
   background: var(--primary-color);
-  color: #ffffff;
+  color: var(--on-primary, #ffffff);
+  border-color: var(--he-primary-border, var(--primary-color));
 }
 
 /* 天气显示样式 */
@@ -4577,9 +4725,12 @@ watch(activeThemeConfig, () => {
   width: 230px;
   max-height: 400px;
   background: var(--panel-bg);
-  border-radius: 12px;
+  border-radius: var(--he-radius-md, 12px);
   z-index: 300;
-  border: 1px solid var(--border-color);
+  border: var(--he-border-width, 1px) solid var(--border-color);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-lg, 0 8px 24px rgba(0,0,0,0.14));
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -4945,6 +5096,93 @@ watch(activeThemeConfig, () => {
 .weather-notice-btn:hover {
   opacity: 0.88;
 }
+
+/* 移动端与窄屏网页自适应（不影响桌面端与 uTools 窗口） */
+@media (max-width: 760px) {
+  .calendar-container {
+    overflow-y: auto;
+  }
+
+  .calendar-header {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .current-info {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .year-month {
+    font-size: 1.05rem;
+    padding: 3px 6px;
+  }
+
+  .actions {
+    gap: 6px;
+    margin-left: auto;
+  }
+
+  .icon-btn,
+  .text-btn {
+    padding: 4px 7px;
+    font-size: 0.82rem;
+  }
+
+  .main-content {
+    flex-direction: column;
+    overflow: visible;
+    flex: 1 0 auto;
+  }
+
+  .calendar-grid-wrapper {
+    padding: 10px 10px 12px;
+    flex: 0 0 auto;
+  }
+
+  .grid-stage {
+    min-height: 330px;
+    height: 360px;
+    flex: none;
+  }
+
+  .day-cell {
+    padding: 4px 2px;
+  }
+
+  .solar-day {
+    font-size: 0.96rem;
+  }
+
+  .lunar-day {
+    font-size: 0.66rem;
+  }
+
+  .almanac-panel {
+    width: auto;
+    border-left: none;
+    border-top: var(--he-border-width, 1px) solid var(--almanac-soft-line);
+    overflow: visible;
+    padding: 14px 12px 24px;
+  }
+
+  .theme-options {
+    right: -36px;
+    width: min(276px, calc(100vw - 24px));
+    max-height: min(72vh, 500px);
+  }
+
+  .festival-list-panel {
+    right: -68px;
+    width: min(250px, calc(100vw - 24px));
+  }
+
+  .settings-panel {
+    right: 0;
+    width: min(244px, calc(100vw - 24px));
+  }
+}
 </style>
 
 <style>
@@ -4953,14 +5191,17 @@ watch(activeThemeConfig, () => {
   position: fixed;
   transform: translateX(-50%);
   background: var(--panel-bg, #ffffff);
-  border-radius: 12px;
+  border-radius: var(--he-radius-md, 12px);
   padding: 16px;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.15);
+  box-shadow: var(--he-surface-highlight, none), var(--he-shadow-lg, 0 8px 24px rgba(0,0,0,0.15));
+  backdrop-filter: var(--he-backdrop, none);
+  -webkit-backdrop-filter: var(--he-backdrop, none);
   z-index: 1000;
   min-width: 180px;
   max-width: 240px;
-  border: 1px solid var(--border-color, rgba(0,0,0,0.06));
+  border: var(--he-border-width, 1px) solid var(--border-color, rgba(0,0,0,0.06));
   animation: festivalCardIn 0.2s ease-out;
+  font-family: var(--he-font-body, "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
 @keyframes festivalCardIn {
@@ -5064,10 +5305,10 @@ watch(activeThemeConfig, () => {
   gap: 6px;
   width: 100%;
   padding: 8px 12px;
-  background: var(--primary-color, #A3D5E0);
-  color: #ffffff;
-  border: none;
-  border-radius: 8px;
+  background: var(--primary-color, #2E6F7D);
+  color: var(--on-primary, #ffffff);
+  border: 1px solid var(--he-primary-border, transparent);
+  border-radius: var(--he-radius-sm, 8px);
   font-size: 0.85rem;
   cursor: pointer;
   transition: all 0.2s;
@@ -5076,27 +5317,5 @@ watch(activeThemeConfig, () => {
 .festival-card-btn:hover {
   opacity: 0.9;
   transform: scale(1.02);
-}
-
-/* 深色模式适配 - 通过 .dark-mode 类控制 */
-.dark-mode .festival-card {
-  background: #1e1e1e;
-  border-color: rgba(255,255,255,0.08);
-}
-
-.dark-mode .festival-card::before {
-  border-bottom-color: #1e1e1e;
-}
-
-.dark-mode .festival-card-name {
-  color: #e5e7eb;
-}
-
-.dark-mode .festival-card-date {
-  color: #9ca3af;
-}
-
-.dark-mode .festival-card-countdown {
-  color: var(--accent-color, #E9BB4E);
 }
 </style>

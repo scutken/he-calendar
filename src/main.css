@@ -8,18 +8,37 @@ body,
   overflow: hidden;
   /* clip 不允许程序化滚动：避免聚焦弹层（scrollIntoView）把整个页面顶偏，露出大片空白 */
   overflow: clip;
+  background-color: var(--he-bg, var(--bg-color, #f8fafc));
+  color: var(--he-text, var(--text-color, #1f2937));
+  font-family: var(--he-font-body, "LXGW WenKai", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
-/* 网页版背景 - 大屏幕时显示简约优雅的背景 */
+/* 网页版外圈画布：随明暗、质感与节气色韵联动（告别暗色模式白边） */
 @media (min-width: 1024px) {
   body:not(.is-utools) {
-    background-color: #f8fafc;
-    background-image: 
-      radial-gradient(at 0% 0%, var(--bg-color, #f8fafc) 0px, transparent 50%),
-      radial-gradient(at 100% 0%, rgba(0, 0, 0, 0.02) 0px, transparent 50%);
+    background-color: var(--he-bg, #f8fafc);
+    background-image:
+      radial-gradient(640px 440px at 10% 10%, var(--he-aura, transparent) 0%, transparent 72%),
+      radial-gradient(560px 420px at 90% 88%, var(--he-seal-soft, transparent) 0%, transparent 76%);
     background-attachment: fixed;
-    transition: background-color 0.5s ease;
+    transition: background-color 0.4s ease;
   }
+
+  :root[data-he-texture="seal"] body:not(.is-utools) {
+    background-image: none;
+  }
+}
+
+/* 宣笺细微纤维肌理（仅宣笺质感显示，瓷釉与墨印自动隐去） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--he-paper-grain, 0);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  transition: opacity 0.28s ease;
 }
 
 * {
@@ -60,12 +79,12 @@ body,
 }
 
 .is-utools ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.2) !important;
+  background: var(--scrollbar-thumb, rgba(0, 0, 0, 0.2)) !important;
   border-radius: 3px !important;
 }
 
 .is-utools ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.35) !important;
+  background: var(--scrollbar-thumb-hover, rgba(0, 0, 0, 0.35)) !important;
 }
 
 /* uTools 下同样保持细滚动条：面板与天气卡片再窄一点（4px） */
@@ -78,4 +97,3 @@ body,
 .is-utools .weather-hourly-scroll::-webkit-scrollbar {
   height: 4px !important;
 }
-
