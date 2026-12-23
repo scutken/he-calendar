@@ -1,6 +1,6 @@
 export const projectConfig = {
   name: '合社日历',
-  version: '2.0.0',
+  version: '2.1.0',
   author: '阿裕Addyu',
   github: 'https://github.com/scutken/he-calendar',
   website: 'https://cal.heshe.tech',

@@ -1,6 +1,6 @@
 {
   "name": "he-calendar",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -9,7 +9,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:utools": "vite build --mode utools",
-    "test": "node --test tests/calendar-core.test.mjs tests/weather-service.test.mjs",
+    "test": "node --test tests/calendar-core.test.mjs tests/weather-service.test.mjs tests/theme.test.mjs tests/custom-events.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
