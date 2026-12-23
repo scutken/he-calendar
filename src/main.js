@@ -1,6 +1,5 @@
 import { createApp } from 'vue';
-import '@heshe/theme/fonts.css';
-import '@heshe/theme/tokens.css';
+import '@heshe/theme/runtime.css';
 import './main.css';
 import App from './App.vue';
 import { calendarThemePlugin } from './theme.js';

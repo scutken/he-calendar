@@ -64,6 +64,14 @@
 
 若部署到纯静态托管平台（如 GitHub Pages、仅静态模式的 Netlify 等），只需发布 `dist` 目录即可正常使用日历与黄历功能；但因缺少 `/api/*` 代理，内置天气与城市搜索无法直接使用（需自行部署代理）。
 
+#### 打包 uTools 插件
+
+本地构建 uTools 发行包请使用专用命令（输出到 `dist/`，含明文 `preload/`、`node_modules/tyme4ts/` 与 `plugin.json`，且前端自动复用 preload 里的 `tyme4ts`）：
+
+```bash
+npm run build:utools
+```
+
 ### 💡 操作指南
 
 - **切换月份**：使用鼠标滚轮上下滚动，或点击左右箭头按钮

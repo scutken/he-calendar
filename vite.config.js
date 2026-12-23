@@ -14,10 +14,11 @@ const copyPlainPreload = (targetDir) => {
 }
 
 /**
- * 以明文 CommonJS 形式同步 preload 与其依赖（不打包、不压缩、不混淆），
- * 构建时将完整 node_modules/tyme4ts 一并拷贝进 dist/node_modules/ 以符合 uTools 审核可读性要求。
+ * 开发模式同步明文 preload 到 public/preload；
+ * 构建时仅在 uTools 模式（vite build --mode utools）拷贝明文 preload 与完整 node_modules/tyme4ts，
+ * 网页构建（vite build）清理 dist/plugin.json 与 dist/preload，避免冗余文件上传至 EdgeOne Pages。
  */
-const syncPreload = () => ({
+const syncPreload = (isUtoolsBuild) => ({
   name: 'sync-preload',
   configureServer: (server) => {
     const publicPreloadDir = path.resolve('public/preload')
@@ -32,13 +33,39 @@ const syncPreload = () => ({
     server.watcher.on('add', onChange)
   },
   closeBundle: () => {
+    if (!isUtoolsBuild) {
+      fs.rmSync(path.resolve('dist/plugin.json'), { force: true })
+      fs.rmSync(path.resolve('dist/preload'), { recursive: true, force: true })
+      console.log('✓ Built for Web (dist/ without preload & node_modules)')
+      return
+    }
     copyPlainPreload(path.resolve('dist/preload'))
     const tymeSrc = path.resolve('node_modules/tyme4ts')
     const tymeDest = path.resolve('dist/node_modules/tyme4ts')
     fs.rmSync(tymeDest, { recursive: true, force: true })
     fs.mkdirSync(path.dirname(tymeDest), { recursive: true })
     fs.cpSync(tymeSrc, tymeDest, { recursive: true })
-    console.log('✓ preload copied in plaintext with node_modules/tyme4ts')
+    console.log('✓ Built for uTools plugin (dist/ with plaintext preload & node_modules/tyme4ts)')
+  },
+})
+
+/**
+ * uTools 插件构建专用：前端直接复用 preload 挂载的纯历法类（window.__heCalendarTyme），
+ * 避免在 dist/assets/index-*.js 中再重复打包一份 ~200 KB 的 tyme4ts。
+ */
+const UTOOLS_TYME_VIRTUAL_ID = '\0utools-tyme4ts-shim'
+const utoolsSharedTyme = () => ({
+  name: 'utools-shared-tyme',
+  enforce: 'pre',
+  resolveId(id) {
+    if (id === 'tyme4ts') return UTOOLS_TYME_VIRTUAL_ID
+  },
+  load(id) {
+    if (id !== UTOOLS_TYME_VIRTUAL_ID) return null
+    return `const tyme = window.__heCalendarTyme;
+if (!tyme) throw new Error('[he-calendar] preload tyme4ts bridge is unavailable');
+export const { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } = tyme;
+`
   },
 })
 
@@ -139,11 +166,34 @@ const devApiProxy = (env) => ({
 })
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  const isUtoolsBuild = command === 'build' && mode === 'utools'
+
+  // 本地联调：若兄弟目录存在 ../he-theme，开发模式自动直连源码热更新；构建始终使用 GitHub 锁定版本
+  const localThemeDir = path.resolve('../he-theme')
+  const devThemeAliases =
+    command === 'serve' && fs.existsSync(path.join(localThemeDir, 'package.json'))
+      ? [
+          { find: '@heshe/theme/runtime.css', replacement: path.join(localThemeDir, 'dist/runtime.css') },
+          { find: '@heshe/theme/tokens.css', replacement: path.join(localThemeDir, 'dist/tokens.css') },
+          { find: '@heshe/theme/ui.css', replacement: path.join(localThemeDir, 'dist/ui.css') },
+          { find: '@heshe/theme/vue', replacement: path.join(localThemeDir, 'src/vue.js') },
+          { find: '@heshe/theme/atmosphere', replacement: path.join(localThemeDir, 'src/atmosphere.js') },
+          { find: '@heshe/theme', replacement: path.join(localThemeDir, 'src/index.js') },
+        ]
+      : []
 
   return {
-    plugins: [vue(), syncPreload(), devApiProxy(env)],
+    plugins: [
+      vue(),
+      ...(isUtoolsBuild ? [utoolsSharedTyme()] : []),
+      syncPreload(isUtoolsBuild),
+      devApiProxy(env),
+    ],
+    resolve: {
+      alias: devThemeAliases,
+    },
     build: {
       rollupOptions: {
         maxParallelFileOps: 3,

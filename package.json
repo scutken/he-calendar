@@ -8,13 +8,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "sync:theme": "node scripts/sync-theme.mjs",
+    "build:utools": "vite build --mode utools",
     "test": "node --test tests/calendar-core.test.mjs tests/weather-service.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",
-    "@heshe/theme": "file:./vendor/he-theme",
+    "@heshe/theme": "github:scutken/he-theme#v0.2.0",
     "dayjs": "^1.11.19",
     "lucide-vue-next": "^0.563.0",
     "tyme4ts": "^1.5.5",

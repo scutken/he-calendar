@@ -5,30 +5,25 @@
     <link rel="icon" href="/logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>合社日历 - 有温度的中国风日历</title>
-    <!-- 首屏防闪白：样式表解析前同步恢复明暗、质感与色彩属性 -->
+    <!-- 首屏防闪白：从轻量主题快照同步恢复明暗与底色（同时兼容 Web 与 uTools） -->
     <script>
       (function () {
         try {
-          var root = document.documentElement;
-          var legacy = { default: 'tianqing', red: 'zhusha', gold: 'liujin', cyan: 'dailan', ink: 'ink' };
-          var mode = localStorage.getItem('calendar-color-mode') || 'auto';
-          var texture = localStorage.getItem('calendar-texture') || 'paper';
-          var rawPalette = localStorage.getItem('calendar-theme') || 'auto';
-          var palette = legacy[rawPalette] || rawPalette;
-          var isDark =
-            mode === 'dark' ||
-            (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          var resolvedMode = isDark ? 'dark' : 'light';
-          root.setAttribute('data-he-mode', resolvedMode);
-          root.setAttribute('data-he-color-mode', mode);
-          root.setAttribute('data-he-texture', texture);
-          if (palette && palette !== 'auto') {
-            root.setAttribute('data-he-palette', palette);
-            if (isDark && palette === 'ink') root.setAttribute('data-he-deep-dark', 'true');
+          var r = document.documentElement;
+          var s = JSON.parse(localStorage.getItem('calendar-theme-boot') || 'null');
+          var sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var dk = s ? (s.c === 'dark' || (s.c === 'auto' && sysDark) || (!s.c && s.m === 'dark')) : sysDark;
+          var mode = dk ? 'dark' : 'light';
+          r.setAttribute('data-he-mode', mode);
+          if (s && s.t) r.setAttribute('data-he-texture', s.t);
+          if (s && s.p) r.setAttribute('data-he-palette', s.p);
+          if (s && s.d && dk) r.setAttribute('data-he-deep-dark', 'true');
+          r.classList.toggle('dark', dk);
+          r.classList.toggle('light', !dk);
+          r.style.colorScheme = mode;
+          if (s && s.v && s.m === mode) {
+            for (var k in s.v) if (s.v[k]) r.style.setProperty(k, s.v[k]);
           }
-          root.classList.toggle('dark', isDark);
-          root.classList.toggle('light', !isDark);
-          root.style.colorScheme = resolvedMode;
         } catch (e) {}
       })();
     </script>

@@ -10,7 +10,7 @@ body,
   overflow: clip;
   background-color: var(--he-bg, var(--bg-color, #f8fafc));
   color: var(--he-text, var(--text-color, #1f2937));
-  font-family: var(--he-font-body, "LXGW WenKai", "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-family: var(--he-font-body, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
 }
 
 /* 网页版外圈画布：随明暗、质感与节气色韵联动（告别暗色模式白边） */

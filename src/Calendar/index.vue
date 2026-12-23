@@ -4,7 +4,6 @@ import dayjs from 'dayjs';
 import { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } from 'tyme4ts';
 import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X, Sparkles } from 'lucide-vue-next';
 import { useTheme } from '@heshe/theme/vue';
-import { createAtmosphere } from '@heshe/theme/atmosphere';
 import { projectConfig } from '../config';
 import { searchLocations, fetchWeatherData, autoLocateAndFetch, resolveLocation, describeWeatherError } from '../services/weather-service.js'
 import { getTempColor } from '../services/weather-models.js'
@@ -21,6 +20,22 @@ const showSettings = ref(false);
 const showSolarPaletteDrawer = ref(false);
 const atmosphereCanvasRef = ref(null);
 let atmosphereCtrl = null;
+let atmosphereLoading = null;
+let atmosphereDisposed = false;
+
+const CURATED_ATMOSPHERE_IDS = new Set([
+  'solar-jingzhe',
+  'solar-qingming',
+  'solar-dashu',
+  'solar-hanlu',
+  'solar-daxue',
+  'fest-spring',
+  'fest-lantern',
+  'fest-dragon',
+  'fest-midautumn',
+  'easter-qianli',
+  'easter-ruyao',
+]);
 
 // @heshe/theme 三轴主题系统（明暗 × 宣笺/瓷釉/墨印质感 × 传统色谱/24节气/岁时节令）
 const theme = useTheme();
@@ -316,10 +331,33 @@ const clearPreviewPalette = () => {
 };
 
 const syncAtmosphere = () => {
-  if (!atmosphereCtrl) return;
   const pluginActive = props.isPluginActive !== false;
+  const activePalette = theme.activePalette.value;
+  const shouldRun =
+    motionEnabled.value &&
+    pluginActive &&
+    CURATED_ATMOSPHERE_IDS.has(activePalette?.cssId);
+
+  if (!atmosphereCtrl) {
+    if (!shouldRun || !atmosphereCanvasRef.value || atmosphereDisposed) return;
+    if (!atmosphereLoading) {
+      atmosphereLoading = import('@heshe/theme/atmosphere')
+        .then(({ createAtmosphere }) => {
+          if (atmosphereDisposed || !atmosphereCanvasRef.value) return;
+          atmosphereCtrl = createAtmosphere(atmosphereCanvasRef.value, {
+            enabled: motionEnabled.value && props.isPluginActive !== false,
+          });
+          syncAtmosphere();
+        })
+        .catch(() => {
+          atmosphereLoading = null;
+        });
+    }
+    return;
+  }
+
   atmosphereCtrl.setEnabled(motionEnabled.value && pluginActive);
-  atmosphereCtrl.setScene(theme.activePalette.value, isDarkMode.value);
+  atmosphereCtrl.setScene(activePalette, isDarkMode.value);
 };
 
 // Generate calendar days
@@ -1872,12 +1910,8 @@ watch(() => props.isPluginActive, (active) => {
 });
 
 onMounted(() => {
-  if (atmosphereCanvasRef.value) {
-    atmosphereCtrl = createAtmosphere(atmosphereCanvasRef.value, {
-      enabled: motionEnabled.value && props.isPluginActive !== false,
-    });
-    syncAtmosphere();
-  }
+  atmosphereDisposed = false;
+  syncAtmosphere();
 
   if (props.enterAction && props.enterAction.code === 'calendar') {
     // Already set by default ref
@@ -1910,6 +1944,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('click', handleGlobalClick);
+  atmosphereDisposed = true;
   if (atmosphereCtrl) {
     atmosphereCtrl.destroy();
     atmosphereCtrl = null;

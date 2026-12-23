@@ -24,6 +24,7 @@ export const calendarThemePlugin = createThemePlugin({
     palette: 'calendar-theme',
     motion: 'calendar-motion',
   },
+  bootSnapshotKey: 'calendar-theme-boot',
   resolveSolarTerm: resolveCalendarSolarTerm,
   aliases: {
     '--primary-color': '--he-primary',
