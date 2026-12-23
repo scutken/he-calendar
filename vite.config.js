@@ -64,7 +64,7 @@ const utoolsSharedTyme = () => ({
     if (id !== UTOOLS_TYME_VIRTUAL_ID) return null
     return `const tyme = window.__heCalendarTyme;
 if (!tyme) throw new Error('[he-calendar] preload tyme4ts bridge is unavailable');
-export const { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } = tyme;
+export const { SolarDay, LunarDay, LunarMonth, LunarYear, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } = tyme;
 `
   },
 })

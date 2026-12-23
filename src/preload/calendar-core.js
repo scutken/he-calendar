@@ -42,6 +42,29 @@ const internationalFestivals = {
   '12-25': '圣诞节',
 }
 
+const extraLunarFestivals = {
+  '10-1': '寒衣节',
+  '10-15': '下元节',
+  '12-23': '北方小年',
+  '12-24': '南方小年',
+}
+
+const extraSolarFestivals = {
+  '3-15': '消费者权益日',
+  '7-1': '香港回归纪念日',
+  '7-7': '七七事变纪念日',
+  '9-18': '九一八事变纪念日',
+  '10-24': '程序员节',
+  '12-13': '国家公祭日',
+  '12-20': '澳门回归纪念日',
+}
+
+const extraInternationalFestivals = {
+  '4-22': '世界地球日',
+  '4-23': '世界读书日',
+  '5-12': '国际护士节',
+}
+
 function getDynamicInternationalFestival(year, month, day) {
   if (month === 5) {
     const firstDay = new Date(year, 4, 1).getDay()
@@ -61,26 +84,32 @@ function getDynamicInternationalFestival(year, month, day) {
   return null
 }
 
-function getInternationalFestival(year, month, day) {
+function getInternationalFestivals(year, month, day) {
   const key = `${month}-${day}`
-  return internationalFestivals[key] || getDynamicInternationalFestival(year, month, day)
+  const list = []
+  if (internationalFestivals[key]) list.push(internationalFestivals[key])
+  const dynamic = getDynamicInternationalFestival(year, month, day)
+  if (dynamic && !list.includes(dynamic)) list.push(dynamic)
+  if (extraInternationalFestivals[key] && !list.includes(extraInternationalFestivals[key])) {
+    list.push(extraInternationalFestivals[key])
+  }
+  return list
 }
 
 const festivalDescriptions = {
   春节: '中华民族最隆重的传统佳节，象征团圆与新年新气象',
   元宵节: '正月十五闹元宵，赏花灯、吃汤圆、猜灯谜',
-  龙头节: '二月二龙抬头，民间理发、祭龙祈雨的传统节日',
+  龙抬头: '二月二龙抬头，民间理发、祭龙祈雨的传统节日',
   上巳节: '三月三踏青节，古时水边祓禊、曲水流觞的日子',
   清明节: '扫墓祭祖、踏青郊游，缅怀先人的传统节日',
   端午节: '五月初五纪念屈原，赛龙舟、吃粽子、挂艾草',
-  七夕节: '牛郎织女相会日，中国传统的情人节',
+  七夕: '牛郎织女相会日，中国传统的情人节',
   中元节: '七月十五祭祀祖先，民间俗称鬼节',
   中秋节: '八月十五月圆人团圆，赏月、吃月饼',
   重阳节: '九月初九登高望远，敬老爱老的传统节日',
-  寒衣节: '十月初一祭祀先人，送寒衣的民俗节日',
-  下元节: '十月十五祭祀祖先，道教水官解厄之日',
-  腊八节: '腊月初八喝腊八粥，年味渐浓的开始',
-  小年: '腊月廿三祭灶神，扫尘迎新年',
+  腊八: '腊月初八喝腊八粥，年味渐浓的开始',
+  北方小年: '腊月廿三北方小年，祭灶神、扫尘迎新年',
+  南方小年: '腊月廿四南方小年，祭灶扫尘、备年货迎新春',
   除夕: '一年最后一天，阖家团圆守岁迎新',
   元旦: '公历新年第一天，世界多数国家的法定假日',
   妇女节: '国际劳动妇女节，庆祝女性权益与成就',
@@ -135,6 +164,14 @@ const solarTermDescriptions = {
 const festivalNameMap = {
   清明: '清明节',
   清明节: '清明节',
+  冬至: '冬至',
+  冬至节: '冬至',
+  七夕: '七夕',
+  七夕节: '七夕',
+  龙头节: '龙抬头',
+  龙抬头: '龙抬头',
+  腊八节: '腊八',
+  腊八: '腊八',
   劳动节: '劳动节',
   五一劳动节: '劳动节',
   国际劳动节: '劳动节',
@@ -163,6 +200,17 @@ function normalizeName(name) {
 
 const weekDayNames = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
 
+const lunarMonthAliases = {
+  1: '正月',
+  11: '冬月',
+  12: '腊月',
+}
+
+function formatLunarMonthName(lunarMonth) {
+  const baseName = lunarMonthAliases[lunarMonth.getMonth()] || lunarMonth.getName().replace(/^闰/, '')
+  return lunarMonth.isLeap() ? `闰${baseName}` : baseName
+}
+
 function collectFestivals(year, month, day) {
   const solarDay = SolarDay.fromYmd(year, month, day)
   const lunarDay = solarDay.getLunarDay()
@@ -183,14 +231,24 @@ function collectFestivals(year, month, day) {
   const lunarFest = lunarDay.getFestival()
   if (lunarFest) add(lunarFest.getName(), 'lunar')
 
+  const lunarMonth = lunarDay.getLunarMonth()
+  if (!lunarMonth.isLeap()) {
+    const extraLunar = extraLunarFestivals[`${lunarMonth.getMonth()}-${lunarDay.getDay()}`]
+    if (extraLunar) add(extraLunar, 'lunar')
+  }
+
   const solarFest = solarDay.getFestival()
   if (solarFest) add(solarFest.getName(), 'solar')
+
+  const extraSolar = extraSolarFestivals[`${month}-${day}`]
+  if (extraSolar) add(extraSolar, 'solar')
 
   const termDay = solarDay.getTermDay()
   if (termDay.getDayIndex() === 0) add(termDay.getSolarTerm().getName(), 'term')
 
-  const intl = getInternationalFestival(year, month, day)
-  if (intl) add(intl, 'international')
+  for (const intl of getInternationalFestivals(year, month, day)) {
+    add(intl, 'international')
+  }
 
   return festivals
 }
@@ -211,13 +269,15 @@ function getDateInfo({ date } = {}) {
   const weekDay = weekDayNames[new Date(year, month - 1, day).getDay()]
   const festivals = collectFestivals(year, month, day)
 
+  const lunarMonthName = formatLunarMonthName(lunarMonth)
+
   return {
     solar_date: fmtDate(year, month, day),
     week_day: weekDay,
     lunar_year: `${yearCycle.getName()}年`,
-    lunar_month: lunarMonth.getName(),
+    lunar_month: lunarMonthName,
     lunar_day: lunarDay.getName(),
-    lunar_date_full: `${lunarMonth.getName()}${lunarDay.getName()}`,
+    lunar_date_full: `${lunarMonthName}${lunarDay.getName()}`,
     zodiac: lunarYear.getSixtyCycle().getEarthBranch().getZodiac().getName(),
     gan_zhi: {
       year: yearCycle.getName(),
@@ -374,7 +434,7 @@ function getShichen({ date } = {}) {
 
   return {
     date: fmtDate(year, month, day),
-    lunar_date: `${lunarDay.getLunarMonth().getName()}${lunarDay.getName()}`,
+    lunar_date: `${formatLunarMonthName(lunarDay.getLunarMonth())}${lunarDay.getName()}`,
     day_gan_zhi: lunarDay.getSixtyCycle().getName(),
     current_shichen: currentIdx >= 0 ? shichenNames[currentIdx] : null,
     hours: result,
@@ -385,6 +445,7 @@ module.exports = {
   parseDate,
   addDays,
   fmtDate,
+  formatLunarMonthName,
   weekDayNames,
   collectFestivals,
   getDateInfo,

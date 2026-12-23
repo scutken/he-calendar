@@ -1,6 +1,8 @@
 const {
   SolarDay,
   LunarDay,
+  LunarMonth,
+  LunarYear,
   SolarTerm,
   LegalHoliday,
   SolarFestival,
@@ -24,6 +26,8 @@ if (typeof window !== 'undefined') {
   window.__heCalendarTyme = Object.freeze({
     SolarDay,
     LunarDay,
+    LunarMonth,
+    LunarYear,
     SolarTerm,
     LegalHoliday,
     SolarFestival,

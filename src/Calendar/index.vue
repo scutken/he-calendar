@@ -2,12 +2,22 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import dayjs from 'dayjs';
 import { SolarDay, LunarDay, SolarTerm, LegalHoliday, SolarFestival, LunarFestival, Taboo, PengZu, FetusDay } from 'tyme4ts';
-import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X, Sparkles } from 'lucide-vue-next';
+import { ChevronLeft, ChevronRight, Palette, Settings, Github, ExternalLink, User, Sun, Moon, Monitor, CalendarDays, CloudSun, Search, LocateFixed, GripVertical, X, Sparkles, Plus, Pencil, Trash2, Heart, Cake, Flag } from 'lucide-vue-next';
 import { useTheme } from '@heshe/theme/vue';
 import { projectConfig } from '../config';
 import { searchLocations, fetchWeatherData, autoLocateAndFetch, resolveLocation, describeWeatherError } from '../services/weather-service.js'
 import { getTempColor } from '../services/weather-models.js'
 import { getUserCaiyunToken, setUserCaiyunToken, getUserAmapKey, setUserAmapKey } from '../services/weather-api.js'
+import {
+  CUSTOM_EVENTS_STORAGE_KEY,
+  parseCustomEventsStorage,
+  serializeCustomEventsStorage,
+  formatShortTitle,
+  getEventTypeLabel,
+  getEventsForSolarDay,
+  buildCustomEventCountdowns,
+} from '../services/custom-events.js';
+import CustomEventModal from './CustomEventModal.vue';
 
 const props = defineProps(['enterAction', 'isPluginActive']);
 
@@ -86,6 +96,20 @@ const festivalCardPosition = ref({ x: 0, y: 0 });
 
 // 节日倒数列表面板状态
 const showFestivalList = ref(false);
+const festivalListFilter = ref('all'); // 'all' | 'custom' | 'festival'
+const festivalSearchQuery = ref('');
+
+// 自定义纪念日状态（uTools 下随 dbStorage 云同步，网页端存 localStorage）
+const customEvents = ref(parseCustomEventsStorage(getStorageItem(CUSTOM_EVENTS_STORAGE_KEY, '')));
+const showEventModal = ref(false);
+const editingEvent = ref(null);
+const eventModalInitialDate = ref(null);
+const pendingDeleteEventId = ref('');
+const todayStamp = ref(dayjs().format('YYYY-MM-DD'));
+
+const persistCustomEvents = () => {
+  setStorageItem(CUSTOM_EVENTS_STORAGE_KEY, serializeCustomEventsStorage(customEvents.value));
+};
 
 // 国际节日数据（公历）- tyme4ts不包含这些，需手动定义
 const internationalFestivals = {
@@ -99,10 +123,45 @@ const internationalFestivals = {
   '12-25': '圣诞节',
 };
 
+// 补充农历节日（非闰月；inCountdown 控制是否进入倒数列表）
+const extraLunarFestivals = {
+  '10-1': { name: '寒衣节', inCountdown: false },
+  '10-15': { name: '下元节', inCountdown: false },
+  '12-23': { name: '北方小年', inCountdown: true },
+  '12-24': { name: '南方小年', inCountdown: true },
+};
+
+// 补充国内公历纪念日/主题日（仅在日历与当日详情显示，不进倒数、省略简介）
+const extraSolarFestivals = {
+  '3-15': '消费者权益日',
+  '7-1': '香港回归纪念日',
+  '7-7': '七七事变纪念日',
+  '9-18': '九一八事变纪念日',
+  '10-24': '程序员节',
+  '12-13': '国家公祭日',
+  '12-20': '澳门回归纪念日',
+};
+
+// 补充国际主题日（仅在日历与当日详情显示，不进倒数、省略简介）
+const extraInternationalFestivals = {
+  '4-22': '世界地球日',
+  '4-23': '世界读书日',
+  '5-12': '国际护士节',
+};
+
 // 日历格子中的节日缩写（格子空间有限用短名，详情面板显示完整名）
 const festivalShortNames = {
   '日本投降日': '日本投降',
   '抗战胜利纪念日': '抗战胜利',
+  '消费者权益日': '消费者日',
+  '香港回归纪念日': '香港回归',
+  '澳门回归纪念日': '澳门回归',
+  '七七事变纪念日': '七七事变',
+  '九一八事变纪念日': '九一八',
+  '国家公祭日': '公祭日',
+  '世界地球日': '地球日',
+  '世界读书日': '读书日',
+  '国际护士节': '护士节',
 };
 
 // 节日简介数据
@@ -110,18 +169,17 @@ const festivalDescriptions = {
   // 农历传统节日
   '春节': '中华民族最隆重的传统佳节，象征团圆与新年新气象',
   '元宵节': '正月十五闹元宵，赏花灯、吃汤圆、猜灯谜',
-  '龙头节': '二月二龙抬头，民间理发、祭龙祈雨的传统节日',
+  '龙抬头': '二月二龙抬头，民间理发、祭龙祈雨的传统节日',
   '上巳节': '三月三踏青节，古时水边祓禊、曲水流觞的日子',
   '清明节': '扫墓祭祖、踏青郊游，缅怀先人的传统节日',
   '端午节': '五月初五纪念屈原，赛龙舟、吃粽子、挂艾草',
-  '七夕节': '牛郎织女相会日，中国传统的情人节',
+  '七夕': '牛郎织女相会日，中国传统的情人节',
   '中元节': '七月十五祭祀祖先，民间俗称鬼节',
   '中秋节': '八月十五月圆人团圆，赏月、吃月饼',
   '重阳节': '九月初九登高望远，敬老爱老的传统节日',
-  '寒衣节': '十月初一祭祀先人，送寒衣的民俗节日',
-  '下元节': '十月十五祭祀祖先，道教水官解厄之日',
-  '腊八节': '腊月初八喝腊八粥，年味渐浓的开始',
-  '小年': '腊月廿三祭灶神，扫尘迎新年',
+  '腊八': '腊月初八喝腊八粥，年味渐浓的开始',
+  '北方小年': '腊月廿三北方小年，祭灶神、扫尘迎新年',
+  '南方小年': '腊月廿四南方小年，祭灶扫尘、备年货迎新春',
   '除夕': '一年最后一天，阖家团圆守岁迎新',
   // 公历现代节日
   '元旦': '公历新年第一天，世界多数国家的法定假日',
@@ -177,7 +235,7 @@ const festivalDescriptions = {
 
 // 获取节日简介
 const getFestivalDescription = (name) => {
-  return festivalDescriptions[name] || '';
+  return festivalDescriptions[getNormalizedFestivalName(name)] || festivalDescriptions[name] || '';
 };
 
 // 动态计算的西方节日（如母亲节、父亲节、感恩节）
@@ -203,11 +261,24 @@ const getDynamicInternationalFestival = (year, month, day) => {
   return null;
 };
 
-// 获取国际节日
-const getInternationalFestival = (year, month, day) => {
+// 获取国际节日（includeMinor 为 true 时包含仅日历显示的主题日）
+const getInternationalFestivals = (year, month, day, { includeMinor = false } = {}) => {
   const key = `${month}-${day}`;
-  if (internationalFestivals[key]) return internationalFestivals[key];
-  return getDynamicInternationalFestival(year, month, day);
+  const list = [];
+  if (internationalFestivals[key]) list.push(internationalFestivals[key]);
+  const dynamic = getDynamicInternationalFestival(year, month, day);
+  if (dynamic && !list.includes(dynamic)) list.push(dynamic);
+  if (includeMinor && extraInternationalFestivals[key] && !list.includes(extraInternationalFestivals[key])) {
+    list.push(extraInternationalFestivals[key]);
+  }
+  return list;
+};
+
+// 获取补充农历节日（仅非闰月触发）
+const getExtraLunarFestival = (lunarDay) => {
+  const lunarMonth = lunarDay.getLunarMonth();
+  if (lunarMonth.isLeap()) return null;
+  return extraLunarFestivals[`${lunarMonth.getMonth()}-${lunarDay.getDay()}`] || null;
 };
 
 // 节日名称标准化映射（用于合并相似节日）
@@ -215,6 +286,18 @@ const festivalNameMap = {
   // 清明相关
   '清明': '清明节',
   '清明节': '清明节',
+  // 冬至相关
+  '冬至': '冬至',
+  '冬至节': '冬至',
+  // 七夕相关
+  '七夕': '七夕',
+  '七夕节': '七夕',
+  // 龙抬头相关
+  '龙头节': '龙抬头',
+  '龙抬头': '龙抬头',
+  // 腊八相关
+  '腊八节': '腊八',
+  '腊八': '腊八',
   // 劳动节相关
   '劳动节': '劳动节',
   '五一劳动节': '劳动节',
@@ -294,11 +377,55 @@ const months = [
   { value: 11, label: '十二月' },
 ];
 
-// 获取当前节气对应的动态主题名称
+// 获取四时流转对应的当前动态主题名称（岁时节令或节气）
 const dynamicThemeName = computed(() => {
   const autoItem = builtinPalettes.value.find((p) => p.id === 'auto');
   return autoItem?.displayName || '四时流转';
 });
+
+// 农历月份传统称呼：正月、冬月、腊月（兼容闰月）
+const LUNAR_MONTH_ALIASES = {
+  1: '正月',
+  11: '冬月',
+  12: '腊月',
+};
+
+const formatLunarMonthName = (lunarMonth) => {
+  const baseName = LUNAR_MONTH_ALIASES[lunarMonth.getMonth()] || lunarMonth.getName().replace(/^闰/, '');
+  return lunarMonth.isLeap() ? `闰${baseName}` : baseName;
+};
+
+let lastThemeDateKey = dayjs().format('YYYY-MM-DD');
+let midnightThemeTimer = null;
+
+const refreshAutoThemeIfDateChanged = () => {
+  const todayKey = dayjs().format('YYYY-MM-DD');
+  if (todayKey === lastThemeDateKey) return;
+  lastThemeDateKey = todayKey;
+  todayStamp.value = todayKey;
+  theme.manager.refresh();
+};
+
+const scheduleMidnightThemeRefresh = () => {
+  if (midnightThemeTimer) {
+    clearTimeout(midnightThemeTimer);
+    midnightThemeTimer = null;
+  }
+  const now = new Date();
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1);
+  const delay = Math.max(1000, nextMidnight.getTime() - now.getTime());
+  midnightThemeTimer = setTimeout(() => {
+    refreshAutoThemeIfDateChanged();
+    scheduleMidnightThemeRefresh();
+  }, delay);
+};
+
+const handleThemeVisibilityChange = () => {
+  if (document.visibilityState === 'visible') {
+    refreshAutoThemeIfDateChanged();
+  }
+  syncFestivalTicker();
+};
 
 const isSolarOrFestivalLocked = computed(() => {
   const id = currentTheme.value || '';
@@ -382,14 +509,18 @@ const calendarDays = computed(() => {
     // 法定假日（始终获取，用于显示休/班标记）
     const legalHoliday = solarDay.getLegalHoliday();
     
-    // 公历现代节日
+    // 公历现代节日（含补充纪念日/主题日）
     const solarFestival = showSolarFestivals.value ? solarDay.getFestival() : null;
+    const extraSolarFestival = showSolarFestivals.value ? extraSolarFestivals[`${date.month() + 1}-${date.date()}`] || null : null;
     
-    // 农历传统节日
+    // 农历传统节日（含补充民俗节日）
     const lunarFestival = showLunarFestivals.value ? lunarDay.getFestival() : null;
+    const extraLunarFestival = showLunarFestivals.value ? getExtraLunarFestival(lunarDay) : null;
     
-    // 国际节日
-    const internationalFestival = showInternationalFestivals.value ? getInternationalFestival(date.year(), date.month() + 1, date.date()) : null;
+    // 国际节日（含补充国际主题日）
+    const internationalFestivalList = showInternationalFestivals.value
+      ? getInternationalFestivals(date.year(), date.month() + 1, date.date(), { includeMinor: true })
+      : [];
     
     // 节气（只在节气日当天显示）
     const termDay = solarDay.getTermDay();
@@ -400,7 +531,7 @@ const calendarDays = computed(() => {
     // 获取农历月和日的中文名称（提前获取，用于节日详情）
     const lunarMonth = lunarDay.getLunarMonth();
     const lunarDayName = lunarDay.getName(); // 如 "初一"、"十五"
-    const lunarMonthName = lunarMonth.getName(); // 如 "正月"、"二月"
+    const lunarMonthName = formatLunarMonthName(lunarMonth); // 如 "正月"、"冬月"、"腊月"
     const lunarDateDisplay = `${lunarMonthName}${lunarDayName}`;
     const solarDateDisplay = `${date.month() + 1}月${date.date()}日`;
     
@@ -417,24 +548,62 @@ const calendarDays = computed(() => {
     };
     
     if (lunarFestival) addToDetail({ name: lunarFestival.getName(), type: 'lunar', dateStr: lunarDateDisplay });
+    if (extraLunarFestival) addToDetail({ name: extraLunarFestival.name, type: 'lunar', dateStr: lunarDateDisplay });
     if (solarFestival) addToDetail({ name: solarFestival.getName(), type: 'solar', dateStr: solarDateDisplay });
+    if (extraSolarFestival) addToDetail({ name: extraSolarFestival, type: 'solar', dateStr: solarDateDisplay });
     if (solarTermName) addToDetail({ name: solarTermName, type: 'term', dateStr: solarDateDisplay });
-    if (internationalFestival) addToDetail({ name: internationalFestival, type: 'international', dateStr: solarDateDisplay });
+    internationalFestivalList.forEach((name) => addToDetail({ name, type: 'international', dateStr: solarDateDisplay }));
     
-    // 日历格子显示优先级：农历传统节日 > 公历现代节日 > 节气 > 国际节日
-    let displayFestival = '';
-    if (showLunarFestivals.value && lunarFestival) {
-      displayFestival = lunarFestival.getName();
-    } else if (showSolarFestivals.value && solarFestival) {
-      displayFestival = solarFestival.getName();
-    } else if (showSolarTerms.value && solarTermName) {
-      displayFestival = solarTermName;
-    } else if (showInternationalFestivals.value && internationalFestival) {
-      displayFestival = festivalShortNames[internationalFestival] || internationalFestival;
+    // 日历格子显示优先级：农历传统节日 > 公历现代节日 > 节气 > 国际节日 > 自定义纪念日
+    // 当天命中多项时，在格子里按序轮播上下滑动切换
+    const displayLabels = [];
+    const seenDisplayNames = new Set();
+    const pushFestivalLabel = (rawName) => {
+      if (!rawName) return;
+      const normalized = getNormalizedFestivalName(rawName);
+      if (seenDisplayNames.has(normalized)) return;
+      seenDisplayNames.add(normalized);
+      displayLabels.push({
+        text: festivalShortNames[normalized] || normalized,
+        fullName: normalized,
+        isCustom: false,
+      });
+    };
+
+    if (showLunarFestivals.value && lunarFestival) pushFestivalLabel(lunarFestival.getName());
+    if (showLunarFestivals.value && extraLunarFestival) pushFestivalLabel(extraLunarFestival.name);
+    if (showSolarFestivals.value && solarFestival) pushFestivalLabel(solarFestival.getName());
+    if (showSolarFestivals.value && extraSolarFestival) pushFestivalLabel(extraSolarFestival);
+    if (showSolarTerms.value && solarTermName) pushFestivalLabel(solarTermName);
+    if (showInternationalFestivals.value) {
+      internationalFestivalList.forEach((name) => pushFestivalLabel(name));
     }
-    
+
     // lunarText 用于日历格子显示
     const lunarText = lunarDayName === '初一' ? lunarMonthName : lunarDayName;
+    const dayCustomEvents = getEventsForSolarDay(
+      customEvents.value,
+      date.year(),
+      date.month() + 1,
+      date.date(),
+      lunarDay,
+    );
+    for (const item of dayCustomEvents) {
+      const shortTitle = formatShortTitle(item.event.title, 4);
+      displayLabels.push({
+        text: shortTitle,
+        fullName: item.event.title,
+        isCustom: true,
+      });
+    }
+
+    const displayFestival = displayLabels.find((l) => !l.isCustom)?.text || '';
+    const displayCustomEvent = !displayFestival && dayCustomEvents.length > 0
+      ? formatShortTitle(dayCustomEvents[0].event.title, 4)
+      : '';
+    const cellTooltip = (displayLabels.length > 1 || dayCustomEvents.length > 0)
+      ? displayLabels.map((l) => l.fullName).join('、')
+      : '';
     
     days.push({
       date,
@@ -445,6 +614,10 @@ const calendarDays = computed(() => {
       isSelected: date.isSame(selectedDate.value, 'day'),
       lunarText: lunarText,
       displayFestival: displayFestival, // 日历格子显示的节日（按优先级）
+      displayCustomEvent, // 无节日时底栏显示的纪念日简称（最多4字）
+      displayLabels, // 当天可轮播的节日与纪念日列表
+      customEvents: dayCustomEvents, // 当天命中的自定义纪念日
+      customEventTooltip: cellTooltip,
       allFestivals: allFestivalsForDetail, // 所有节日（用于详情显示）
       holiday: legalHoliday ? { name: legalHoliday.getName(), isWork: legalHoliday.isWork() } : null,
     });
@@ -1406,8 +1579,8 @@ let lastMonthChangeTime = 0;
 const handleScroll = (e) => {
   const now = Date.now();
 
-  // 如果节日倒数面板打开，不处理滚轮（让面板自己滚动）
-  if (showFestivalList.value) {
+  // 如果节日倒数面板或纪念日弹窗打开，不处理滚轮（让面板自己滚动）
+  if (showFestivalList.value || showEventModal.value) {
     return;
   }
 
@@ -1508,7 +1681,7 @@ const almanacInfo = computed(() => {
   return {
     solarDate: date.format('YYYY年MM月DD日'),
     weekDay: '星期' + baseWeekDays[date.day()],
-    lunarDate: `${yearSixtyCycle.getName()}(${lunarYear.getSixtyCycle().getEarthBranch().getZodiac().getName()})年 ${lunarMonth.getName()}${lunarDay.getName()}`,
+    lunarDate: `${yearSixtyCycle.getName()}(${lunarYear.getSixtyCycle().getEarthBranch().getZodiac().getName()})年 ${formatLunarMonthName(lunarMonth)}${lunarDay.getName()}`,
     ganZhi: `${yearSixtyCycle.getName()}年 ${monthSixtyCycle.getName()}月 ${daySixtyCycle.getName()}日`,
     yi: recommends.map(t => t.getName()),
     ji: avoids.map(t => t.getName()),
@@ -1710,7 +1883,7 @@ const monthNames = ['一月', '二月', '三月', '四月', '五月', '六月', 
 
 // 计算未来节日列表（按月分组）
 const upcomingFestivals = computed(() => {
-  const today = dayjs().startOf('day');
+  const today = dayjs(todayStamp.value, 'YYYY-MM-DD').startOf('day');
   const festivals = [];
   
   // 遍历未来365天
@@ -1723,7 +1896,7 @@ const upcomingFestivals = computed(() => {
     // 公历日期格式（不带前导零）
     const solarDateStr = `${date.month() + 1}月${date.date()}日`;
     // 农历日期格式
-    const lunarDateStr = `${lunarMonth.getName()}${lunarDay.getName()}`;
+    const lunarDateStr = `${formatLunarMonthName(lunarMonth)}${lunarDay.getName()}`;
     // 星期几
     const weekDayStr = '周' + baseWeekDays[date.day()];
     
@@ -1752,10 +1925,20 @@ const upcomingFestivals = computed(() => {
       }
     };
     
-    // 农历传统节日（显示农历日期）
+    // 农历传统节日（显示农历日期；冬至按节气公历日期展示更直观）
     const lunarFestival = lunarDay.getFestival();
     if (lunarFestival) {
-      addFestival({ name: lunarFestival.getName(), type: 'lunar', dateStr: `${lunarDateStr} | ${weekDayStr}` });
+      const normalizedLunarName = getNormalizedFestivalName(lunarFestival.getName());
+      const dateStr = normalizedLunarName === '冬至'
+        ? `${solarDateStr} | ${weekDayStr}`
+        : `${lunarDateStr} | ${weekDayStr}`;
+      addFestival({ name: normalizedLunarName, type: normalizedLunarName === '冬至' ? 'term' : 'lunar', dateStr });
+    }
+
+    // 补充农历节日（仅标记 inCountdown 的小年进入倒数）
+    const extraLunar = getExtraLunarFestival(lunarDay);
+    if (extraLunar && extraLunar.inCountdown) {
+      addFestival({ name: extraLunar.name, type: 'lunar', dateStr: `${lunarDateStr} | ${weekDayStr}` });
     }
     
     // 公历现代节日（显示公历日期）
@@ -1770,32 +1953,38 @@ const upcomingFestivals = computed(() => {
       addFestival({ name: termDay.getSolarTerm().getName(), type: 'term', dateStr: `${solarDateStr} | ${weekDayStr}` });
     }
     
-    // 国际节日（显示公历日期）
-    const internationalFestival = getInternationalFestival(date.year(), date.month() + 1, date.date());
-    if (internationalFestival) {
-      addFestival({ name: internationalFestival, type: 'international', dateStr: `${solarDateStr} | ${weekDayStr}` });
-    }
+    // 国际节日（仅核心国际节日进入倒数，主题日不进倒数）
+    const countdownIntlFestivals = getInternationalFestivals(date.year(), date.month() + 1, date.date());
+    countdownIntlFestivals.forEach((name) => {
+      addFestival({ name, type: 'international', dateStr: `${solarDateStr} | ${weekDayStr}` });
+    });
     
     // 法定假日（只在节日实际日期显示休假天数，不显示调休）
     const legalHoliday = solarDay.getLegalHoliday();
     if (legalHoliday) {
-      // 检查当天是否有对应的节日/节气（说明今天是节日实际日期）
+      // 检查当天是否有对应的节日/节气（兼容「国庆中秋」等合并假期名）
       const holidayName = legalHoliday.getName();
       const normalizedHolidayName = getNormalizedFestivalName(holidayName);
-      const existingIndex = dayFestivals.findIndex(f => 
-        getNormalizedFestivalName(f.name) === normalizedHolidayName
-      );
+      const matchedIndexes = [];
+      dayFestivals.forEach((f, idx) => {
+        const fNorm = getNormalizedFestivalName(f.name);
+        const fCore = fNorm.replace(/节$/, '');
+        if (fNorm === normalizedHolidayName || (fCore.length >= 2 && holidayName.includes(fCore))) {
+          matchedIndexes.push(idx);
+        }
+      });
       
       // 只有当天有对应节日时才添加假期信息（合并到已有的节日条目）
-      if (existingIndex !== -1) {
+      if (matchedIndexes.length > 0) {
         const restDays = getHolidayDuration(date);
         if (restDays > 0) {
-          // 合并休假信息到已有节日
-          dayFestivals[existingIndex] = {
-            ...dayFestivals[existingIndex],
-            isRest: true,
-            restDays
-          };
+          matchedIndexes.forEach((idx) => {
+            dayFestivals[idx] = {
+              ...dayFestivals[idx],
+              isRest: true,
+              restDays
+            };
+          });
         }
       }
     }
@@ -1855,6 +2044,243 @@ const upcomingFestivals = computed(() => {
   ];
 });
 
+// 选中日期的自定义纪念日
+const selectedDayCustomEvents = computed(() => {
+  const date = selectedDate.value;
+  return getEventsForSolarDay(customEvents.value, date.year(), date.month() + 1, date.date());
+});
+
+// 自定义纪念日倒数（即将到来 & 已过去）
+const customEventCountdowns = computed(() => {
+  const today = dayjs(todayStamp.value, 'YYYY-MM-DD');
+  return buildCustomEventCountdowns(customEvents.value, {
+    year: today.year(),
+    month: today.month() + 1,
+    day: today.date(),
+  });
+});
+
+// 「全部」视图：合并未来节日与自定义纪念日（按时间先后混排，同日纪念日优先）
+const combinedCountdownGroups = computed(() => {
+  const today = dayjs(todayStamp.value, 'YYYY-MM-DD').startOf('day');
+  const thisYear = today.year();
+  const nextYear = thisYear + 1;
+  const maxBuiltinDate = today.add(364, 'day').valueOf();
+
+  const allItems = [];
+  for (const group of upcomingFestivals.value) {
+    for (const f of group.festivals) {
+      allItems.push({
+        kind: 'festival',
+        key: `fest_${f.date.format('YYYY-MM-DD')}_${f.name}`,
+        name: f.name,
+        date: f.date,
+        dateTs: f.date.valueOf(),
+        dateStr: f.dateStr,
+        countdown: f.countdown,
+        isRest: f.isRest,
+        restDays: f.restDays,
+        rawFestival: f,
+      });
+    }
+  }
+
+  for (const c of customEventCountdowns.value.upcoming) {
+    const d = dayjs(c.dateKey, 'YYYY-MM-DD').startOf('day');
+    allItems.push({
+      kind: 'custom',
+      key: `custom_${c.event.id}_${c.dateKey}`,
+      name: c.event.title,
+      eventType: c.event.type,
+      milestoneLabel: c.milestoneLabel,
+      date: d,
+      dateTs: d.valueOf(),
+      dateStr: c.dateStr,
+      countdown: c.countdown,
+      rawCustom: c,
+    });
+  }
+
+  const sortDayItems = (list) =>
+    list.sort((a, b) => {
+      if (a.dateTs !== b.dateTs) return a.dateTs - b.dateTs;
+      if (a.kind !== b.kind) return a.kind === 'custom' ? -1 : 1;
+      return 0;
+    });
+
+  const thisYearItems = [];
+  const nextYearItems = [];
+  const farFutureItems = [];
+
+  for (const item of allItems) {
+    const y = item.date.year();
+    if (item.dateTs > maxBuiltinDate || (y !== thisYear && y !== nextYear)) {
+      farFutureItems.push(item);
+    } else if (y === thisYear) {
+      thisYearItems.push(item);
+    } else {
+      nextYearItems.push(item);
+    }
+  }
+
+  const groupByMonth = (list, startMonth, yearLabel) => {
+    const grouped = {};
+    for (const item of list) {
+      const mName = monthNames[item.date.month()];
+      if (!grouped[mName]) grouped[mName] = [];
+      grouped[mName].push(item);
+    }
+    const sorted = [];
+    for (let i = 0; i < 12; i++) {
+      const mName = monthNames[(startMonth + i) % 12];
+      if (grouped[mName] && grouped[mName].length > 0) {
+        sorted.push({
+          key: `${yearLabel}_${mName}`,
+          header: yearLabel === '明年' ? `明年${mName}` : mName,
+          items: sortDayItems(grouped[mName]),
+        });
+      }
+    }
+    return sorted;
+  };
+
+  const groups = [
+    ...groupByMonth(thisYearItems, today.month(), '今年'),
+    ...groupByMonth(nextYearItems, 0, '明年'),
+  ];
+
+  if (farFutureItems.length > 0) {
+    groups.push({
+      key: 'far_future',
+      header: '更远以后',
+      items: sortDayItems(farFutureItems),
+    });
+  }
+
+  return groups;
+});
+
+const normalizedFestivalQuery = computed(() => festivalSearchQuery.value.trim().toLowerCase());
+
+const matchesFestivalItem = (festival, q) => {
+  if (!q) return true;
+  return (
+    String(festival.name || '').toLowerCase().includes(q) ||
+    String(festival.dateStr || '').toLowerCase().includes(q)
+  );
+};
+
+const matchesCustomItem = (item, q) => {
+  if (!q) return true;
+  const evt = item.event;
+  return (
+    String(evt.title || '').toLowerCase().includes(q) ||
+    String(evt.note || '').toLowerCase().includes(q) ||
+    String(item.dateStr || '').toLowerCase().includes(q) ||
+    String(item.ruleSummary || '').toLowerCase().includes(q) ||
+    String(item.milestoneLabel || '').toLowerCase().includes(q) ||
+    getEventTypeLabel(evt.type).toLowerCase().includes(q)
+  );
+};
+
+const filteredCombinedCountdownGroups = computed(() => {
+  const q = normalizedFestivalQuery.value;
+  if (!q) return combinedCountdownGroups.value;
+  return combinedCountdownGroups.value
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) =>
+        item.kind === 'custom'
+          ? matchesCustomItem(item.rawCustom, q)
+          : matchesFestivalItem(item.rawFestival, q),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+});
+
+const filteredCustomEventCountdowns = computed(() => {
+  const q = normalizedFestivalQuery.value;
+  if (!q) return customEventCountdowns.value;
+  return {
+    upcoming: customEventCountdowns.value.upcoming.filter((item) => matchesCustomItem(item, q)),
+    past: customEventCountdowns.value.past.filter((item) => matchesCustomItem(item, q)),
+  };
+});
+
+const filteredUpcomingFestivals = computed(() => {
+  const q = normalizedFestivalQuery.value;
+  if (!q) return upcomingFestivals.value;
+  return upcomingFestivals.value
+    .map((group) => ({
+      ...group,
+      festivals: group.festivals.filter((f) => matchesFestivalItem(f, q)),
+    }))
+    .filter((group) => group.festivals.length > 0);
+});
+
+const openAddEventModal = () => {
+  closePickers();
+  showFestivalList.value = false;
+  closeFestivalCard();
+  pendingDeleteEventId.value = '';
+  editingEvent.value = null;
+  const d = selectedDate.value;
+  eventModalInitialDate.value = {
+    year: d.year(),
+    month: d.month() + 1,
+    day: d.date(),
+  };
+  showEventModal.value = true;
+};
+
+const openEditEventModal = (event) => {
+  closePickers();
+  showFestivalList.value = false;
+  closeFestivalCard();
+  pendingDeleteEventId.value = '';
+  editingEvent.value = event;
+  eventModalInitialDate.value = null;
+  showEventModal.value = true;
+};
+
+const closeEventModal = () => {
+  showEventModal.value = false;
+  editingEvent.value = null;
+};
+
+const handleSaveCustomEvent = (savedEvent) => {
+  const idx = customEvents.value.findIndex((item) => item.id === savedEvent.id);
+  if (idx >= 0) {
+    const next = [...customEvents.value];
+    next[idx] = savedEvent;
+    customEvents.value = next;
+  } else {
+    customEvents.value = [...customEvents.value, savedEvent];
+  }
+  persistCustomEvents();
+  closeEventModal();
+};
+
+const handleDeleteCustomEvent = (id) => {
+  customEvents.value = customEvents.value.filter((item) => item.id !== id);
+  persistCustomEvents();
+  pendingDeleteEventId.value = '';
+  if (editingEvent.value && editingEvent.value.id === id) {
+    closeEventModal();
+  }
+};
+
+const jumpToCustomEvent = (countdownItem) => {
+  if (!countdownItem?.dateKey) return;
+  const target = dayjs(countdownItem.dateKey, 'YYYY-MM-DD');
+  jumpMonth(() => {
+    currentMonth.value = target.startOf('month');
+    selectedDate.value = target;
+  });
+  showFestivalList.value = false;
+  pendingDeleteEventId.value = '';
+};
+
 // 切换节日列表面板
 const toggleFestivalList = () => {
   showFestivalList.value = !showFestivalList.value;
@@ -1864,11 +2290,15 @@ const toggleFestivalList = () => {
     showThemePicker.value = false;
     showSettings.value = false;
     closeFestivalCard();
+  } else {
+    pendingDeleteEventId.value = '';
   }
 };
 
 // 全局点击监听，用于关闭弹出菜单
 const handleGlobalClick = (e) => {
+  if (showEventModal.value) return;
+
   // 如果点击的目标不在弹出菜单内，也不在触发按钮内，则关闭菜单
   const isClickInsideTheme = e.target.closest('.theme-picker');
   const isClickInsideSettings = e.target.closest('.settings-wrapper');
@@ -1888,6 +2318,61 @@ const handleGlobalClick = (e) => {
   }
 };
 
+// 多节日/纪念日格子轮播状态（单一共享定时器，仅当前月存在多节日且页面可见时运行）
+const FESTIVAL_TICKER_INTERVAL = 3200;
+const festivalTickerStep = ref(0);
+let festivalTickerTimer = null;
+
+const hasMultiLabelDays = computed(() =>
+  calendarDays.value.some((day) => day.displayLabels.length > 1),
+);
+
+const getActiveCellLabel = (day) => {
+  const list = day.displayLabels;
+  return list[festivalTickerStep.value % list.length];
+};
+
+const stopFestivalTicker = () => {
+  if (festivalTickerTimer) {
+    clearInterval(festivalTickerTimer);
+    festivalTickerTimer = null;
+  }
+};
+
+const syncFestivalTicker = () => {
+  stopFestivalTicker();
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+  if (!hasMultiLabelDays.value || props.isPluginActive === false || !isVisible || prefersReduced) {
+    return;
+  }
+  festivalTickerTimer = setInterval(() => {
+    festivalTickerStep.value += 1;
+  }, FESTIVAL_TICKER_INTERVAL);
+};
+
+watch(currentMonth, () => {
+  festivalTickerStep.value = 0;
+});
+
+watch([hasMultiLabelDays, () => props.isPluginActive], () => {
+  syncFestivalTicker();
+});
+
+watch(selectedDate, () => {
+  pendingDeleteEventId.value = '';
+});
+
+watch(showFestivalList, (open) => {
+  if (!open) {
+    festivalSearchQuery.value = '';
+    pendingDeleteEventId.value = '';
+  }
+});
+
 watch([() => theme.activePalette.value, isDarkMode, motionEnabled, () => props.isPluginActive], () => {
   syncAtmosphere();
 });
@@ -1902,6 +2387,9 @@ watch(showSettings, (open) => {
 });
 
 watch(() => props.isPluginActive, (active) => {
+  if (active) {
+    refreshAutoThemeIfDateChanged();
+  }
   // 插件重新激活时按需刷新当前城市（需先完成首次说明确认）
   if (active && showWeather.value && weatherNoticeAck.value) {
     if (!weatherData.value) loadWeather();
@@ -1912,6 +2400,9 @@ watch(() => props.isPluginActive, (active) => {
 onMounted(() => {
   atmosphereDisposed = false;
   syncAtmosphere();
+  syncFestivalTicker();
+  scheduleMidnightThemeRefresh();
+  document.addEventListener('visibilitychange', handleThemeVisibilityChange);
 
   if (props.enterAction && props.enterAction.code === 'calendar') {
     // Already set by default ref
@@ -1944,6 +2435,12 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('click', handleGlobalClick);
+  document.removeEventListener('visibilitychange', handleThemeVisibilityChange);
+  stopFestivalTicker();
+  if (midnightThemeTimer) {
+    clearTimeout(midnightThemeTimer);
+    midnightThemeTimer = null;
+  }
   atmosphereDisposed = true;
   if (atmosphereCtrl) {
     atmosphereCtrl.destroy();
@@ -2152,16 +2649,244 @@ onUnmounted(() => {
         
         <div class="festival-list-wrapper">
           <button @click.stop="toggleFestivalList" class="icon-btn" :class="{ active: showFestivalList }"
-                  title="节日倒数" aria-label="节日倒数">
+                  title="节日 · 纪念日倒数" aria-label="节日与纪念日倒数">
             <CalendarDays :size="20" />
           </button>
           
-          <!-- 节日倒数面板 -->
+          <!-- 节日与纪念日倒数面板 -->
           <div v-if="showFestivalList" class="festival-list-panel shadow-lg" @click.stop @wheel.stop>
-            <div class="festival-list-title">节日倒数</div>
+            <div class="festival-list-header">
+              <div class="festival-list-title-row">
+                <span class="festival-list-title">节日 · 纪念日</span>
+                <button
+                  type="button"
+                  class="festival-list-add-btn"
+                  title="添加纪念日"
+                  aria-label="添加纪念日"
+                  @click.stop="openAddEventModal()"
+                >
+                  <Plus :size="14" />
+                </button>
+              </div>
+              <div class="festival-filter-tabs" role="tablist" aria-label="倒数筛选">
+                <button
+                  type="button"
+                  role="tab"
+                  class="festival-filter-tab"
+                  :class="{ active: festivalListFilter === 'all' }"
+                  :aria-selected="festivalListFilter === 'all'"
+                  @click="festivalListFilter = 'all'"
+                >全部</button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="festival-filter-tab"
+                  :class="{ active: festivalListFilter === 'custom' }"
+                  :aria-selected="festivalListFilter === 'custom'"
+                  @click="festivalListFilter = 'custom'"
+                >
+                  <span>纪念日</span>
+                  <span v-if="customEvents.length > 0" class="festival-filter-count">{{ customEvents.length }}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="festival-filter-tab"
+                  :class="{ active: festivalListFilter === 'festival' }"
+                  :aria-selected="festivalListFilter === 'festival'"
+                  @click="festivalListFilter = 'festival'"
+                >节日</button>
+              </div>
+              <div class="festival-search-box">
+                <Search :size="12" class="festival-search-icon" aria-hidden="true" />
+                <input
+                  v-model="festivalSearchQuery"
+                  type="text"
+                  class="festival-search-input"
+                  placeholder="搜索节日或纪念日"
+                  aria-label="搜索节日或纪念日"
+                  autocomplete="off"
+                  @keydown.esc.stop="festivalSearchQuery = ''"
+                />
+                <button
+                  v-if="festivalSearchQuery"
+                  type="button"
+                  class="festival-search-clear"
+                  aria-label="清空搜索"
+                  @click="festivalSearchQuery = ''"
+                >
+                  <X :size="11" />
+                </button>
+              </div>
+            </div>
+
             <div class="festival-list-content">
-              <template v-for="(group, gIdx) in upcomingFestivals" :key="group.month + group.yearLabel">
-                <div class="festival-month-group">
+              <!-- 全部：节日与纪念日按月混排 -->
+              <template v-if="festivalListFilter === 'all'">
+                <div v-if="filteredCombinedCountdownGroups.length === 0" class="festival-search-empty">
+                  <p>未找到「{{ festivalSearchQuery.trim() }}」</p>
+                  <button type="button" class="festival-search-reset" @click="festivalSearchQuery = ''">清空搜索</button>
+                </div>
+                <div v-for="group in filteredCombinedCountdownGroups" :key="group.key" class="festival-month-group">
+                  <div class="festival-month-header">{{ group.header }}</div>
+                  <div class="festival-month-card">
+                    <div
+                      v-for="item in group.items"
+                      :key="item.key"
+                      class="festival-list-item"
+                      :class="{ 'is-custom-item': item.kind === 'custom' }"
+                      @click="item.kind === 'custom' ? jumpToCustomEvent(item.rawCustom) : openFestivalCard(item.rawFestival, $event)"
+                    >
+                      <div class="festival-item-left">
+                        <div class="festival-item-row">
+                          <span v-if="item.kind === 'custom'" class="festival-custom-icon" :class="'is-' + item.eventType">
+                            <Heart v-if="item.eventType === 'anniversary'" :size="11" />
+                            <Cake v-else-if="item.eventType === 'birthday'" :size="11" />
+                            <Flag v-else :size="11" />
+                          </span>
+                          <span class="festival-item-name">{{ item.name }}</span>
+                          <span v-if="item.kind === 'custom' && item.milestoneLabel" class="festival-milestone-badge">
+                            {{ item.milestoneLabel }}
+                          </span>
+                          <span v-else-if="item.isRest && item.restDays > 0" class="festival-rest-badge">
+                            休{{ item.restDays }}天
+                          </span>
+                        </div>
+                        <span class="festival-item-date">{{ item.dateStr }}</span>
+                      </div>
+                      <div class="festival-item-countdown">
+                        <template v-if="item.countdown.text">{{ item.countdown.text }}</template>
+                        <template v-else>
+                          <span class="countdown-num">{{ item.countdown.num }}</span>
+                          <span class="countdown-unit">{{ item.countdown.unit }}</span>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </template>
+
+              <!-- 纪念日管理视图 -->
+              <template v-else-if="festivalListFilter === 'custom'">
+                <div v-if="customEvents.length === 0" class="custom-list-empty">
+                  <p class="custom-list-empty-title">还没有纪念日</p>
+                  <p class="custom-list-empty-desc">记下家人生日与重要日子，支持公历与农历</p>
+                  <button type="button" class="custom-list-empty-btn" @click.stop="openAddEventModal()">
+                    <Plus :size="13" />
+                    <span>添加第一条纪念日</span>
+                  </button>
+                </div>
+
+                <div
+                  v-else-if="filteredCustomEventCountdowns.upcoming.length === 0 && filteredCustomEventCountdowns.past.length === 0"
+                  class="festival-search-empty"
+                >
+                  <p>未找到「{{ festivalSearchQuery.trim() }}」</p>
+                  <button type="button" class="festival-search-reset" @click="festivalSearchQuery = ''">清空搜索</button>
+                </div>
+
+                <template v-else>
+                  <div v-if="filteredCustomEventCountdowns.upcoming.length > 0" class="festival-month-group">
+                    <div class="festival-month-header">即将到来</div>
+                    <div class="festival-month-card">
+                      <div
+                        v-for="item in filteredCustomEventCountdowns.upcoming"
+                        :key="item.event.id"
+                        class="festival-list-item is-custom-item is-manageable"
+                        @click="jumpToCustomEvent(item)"
+                      >
+                        <div class="festival-item-left">
+                          <div class="festival-item-row">
+                            <span class="festival-custom-icon" :class="'is-' + item.event.type">
+                              <Heart v-if="item.event.type === 'anniversary'" :size="11" />
+                              <Cake v-else-if="item.event.type === 'birthday'" :size="11" />
+                              <Flag v-else :size="11" />
+                            </span>
+                            <span class="festival-item-name">{{ item.event.title }}</span>
+                            <span v-if="item.milestoneLabel" class="festival-milestone-badge">{{ item.milestoneLabel }}</span>
+                          </div>
+                          <span class="festival-item-date">{{ item.dateStr }}</span>
+                        </div>
+                        <div class="festival-item-right">
+                          <div class="festival-item-countdown">
+                            <template v-if="item.countdown.text">{{ item.countdown.text }}</template>
+                            <template v-else>
+                              <span class="countdown-num">{{ item.countdown.num }}</span>
+                              <span class="countdown-unit">{{ item.countdown.unit }}</span>
+                            </template>
+                          </div>
+                          <div class="festival-item-manage" :class="{ 'is-confirming': pendingDeleteEventId === item.event.id }" @click.stop>
+                            <template v-if="pendingDeleteEventId === item.event.id">
+                              <button type="button" class="custom-event-confirm-del" @click="handleDeleteCustomEvent(item.event.id)">删</button>
+                              <button type="button" class="custom-event-cancel-del" @click="pendingDeleteEventId = ''">取消</button>
+                            </template>
+                            <template v-else>
+                              <button type="button" class="custom-event-act-btn" title="编辑" aria-label="编辑纪念日" @click="openEditEventModal(item.event)">
+                                <Pencil :size="11" />
+                              </button>
+                              <button type="button" class="custom-event-act-btn is-danger" title="删除" aria-label="删除纪念日" @click="pendingDeleteEventId = item.event.id">
+                                <Trash2 :size="11" />
+                              </button>
+                            </template>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="filteredCustomEventCountdowns.past.length > 0" class="festival-month-group">
+                    <div class="festival-month-header">已过去</div>
+                    <div class="festival-month-card">
+                      <div
+                        v-for="item in filteredCustomEventCountdowns.past"
+                        :key="item.event.id"
+                        class="festival-list-item is-custom-item is-past-item is-manageable"
+                        @click="jumpToCustomEvent(item)"
+                      >
+                        <div class="festival-item-left">
+                          <div class="festival-item-row">
+                            <span class="festival-custom-icon" :class="'is-' + item.event.type">
+                              <Heart v-if="item.event.type === 'anniversary'" :size="11" />
+                              <Cake v-else-if="item.event.type === 'birthday'" :size="11" />
+                              <Flag v-else :size="11" />
+                            </span>
+                            <span class="festival-item-name">{{ item.event.title }}</span>
+                          </div>
+                          <span class="festival-item-date">{{ item.dateStr }}</span>
+                        </div>
+                        <div class="festival-item-right">
+                          <div class="festival-item-countdown is-past">
+                            <span class="countdown-num">{{ item.countdown.num }}</span>
+                            <span class="countdown-unit">{{ item.countdown.unit }}</span>
+                          </div>
+                          <div class="festival-item-manage" :class="{ 'is-confirming': pendingDeleteEventId === item.event.id }" @click.stop>
+                            <template v-if="pendingDeleteEventId === item.event.id">
+                              <button type="button" class="custom-event-confirm-del" @click="handleDeleteCustomEvent(item.event.id)">删</button>
+                              <button type="button" class="custom-event-cancel-del" @click="pendingDeleteEventId = ''">取消</button>
+                            </template>
+                            <template v-else>
+                              <button type="button" class="custom-event-act-btn" title="编辑" aria-label="编辑纪念日" @click="openEditEventModal(item.event)">
+                                <Pencil :size="11" />
+                              </button>
+                              <button type="button" class="custom-event-act-btn is-danger" title="删除" aria-label="删除纪念日" @click="pendingDeleteEventId = item.event.id">
+                                <Trash2 :size="11" />
+                              </button>
+                            </template>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </template>
+
+              <!-- 仅内置节日 -->
+              <template v-else>
+                <div v-if="filteredUpcomingFestivals.length === 0" class="festival-search-empty">
+                  <p>未找到「{{ festivalSearchQuery.trim() }}」</p>
+                  <button type="button" class="festival-search-reset" @click="festivalSearchQuery = ''">清空搜索</button>
+                </div>
+                <div v-for="group in filteredUpcomingFestivals" :key="group.month + group.yearLabel" class="festival-month-group">
                   <div class="festival-month-header">{{ group.yearLabel === '明年' ? '明年' + group.month : group.month }}</div>
                   <div class="festival-month-card">
                     <div v-for="(festival, idx) in group.festivals" :key="idx" 
@@ -2186,7 +2911,7 @@ onUnmounted(() => {
                     </div>
                   </div>
                 </div>
-            </template>
+              </template>
             </div>
           </div>
         </div>
@@ -2598,13 +3323,34 @@ onUnmounted(() => {
                   'other-month': !day.isCurrentMonth, 
                   'today': day.isToday,
                   'selected': day.isSelected,
-                  'weekend': day.date.day() === 0 || day.date.day() === 6
+                  'weekend': day.date.day() === 0 || day.date.day() === 6,
+                  'has-custom-event': day.customEvents.length > 0
                 }"
+                :title="day.customEventTooltip || undefined"
                 @click="selectDate(day)"
               >
+                <span v-if="day.customEvents.length > 0" class="custom-event-dot" aria-hidden="true"></span>
                 <div class="solar-day">{{ day.date.date() }}</div>
-                <div class="lunar-day" :class="{ 'festival': day.displayFestival }">
-                  {{ day.displayFestival || day.lunarText }}
+                <div v-if="day.displayLabels.length > 1" class="lunar-day-slot">
+                  <Transition name="festival-ticker">
+                    <div
+                      :key="festivalTickerStep % day.displayLabels.length"
+                      class="lunar-day"
+                      :class="getActiveCellLabel(day).isCustom ? 'custom-event-label' : 'festival'"
+                    >
+                      {{ getActiveCellLabel(day).text }}
+                    </div>
+                  </Transition>
+                </div>
+                <div
+                  v-else-if="day.displayLabels.length === 1"
+                  class="lunar-day"
+                  :class="day.displayLabels[0].isCustom ? 'custom-event-label' : 'festival'"
+                >
+                  {{ day.displayLabels[0].text }}
+                </div>
+                <div v-else class="lunar-day">
+                  {{ day.lunarText }}
                 </div>
                 <div v-if="day.holiday" class="holiday-tag" :class="day.holiday.isWork ? 'work' : 'rest'">
                   {{ day.holiday.isWork ? '班' : '休' }}
@@ -2622,6 +3368,50 @@ onUnmounted(() => {
           <div class="detail-info">
             <div class="solar-full">{{ almanacInfo.solarDate }}</div>
             <div class="lunar-full">{{ almanacInfo.lunarDate }}</div>
+          </div>
+          <button
+            type="button"
+            class="almanac-add-event-btn"
+            title="添加纪念日"
+            aria-label="添加纪念日"
+            @click="openAddEventModal()"
+          >
+            <Plus :size="15" />
+          </button>
+        </div>
+
+        <!-- 当日自定义纪念日 -->
+        <div v-if="selectedDayCustomEvents.length > 0" class="custom-events-section">
+          <div
+            v-for="item in selectedDayCustomEvents"
+            :key="item.event.id"
+            class="custom-event-card"
+          >
+            <div class="custom-event-card-head">
+              <span class="custom-event-icon" :class="'is-' + item.event.type">
+                <Heart v-if="item.event.type === 'anniversary'" :size="12" />
+                <Cake v-else-if="item.event.type === 'birthday'" :size="12" />
+                <Flag v-else :size="12" />
+              </span>
+              <span class="custom-event-title" :title="item.event.title">{{ item.event.title }}</span>
+              <span v-if="item.milestoneLabel" class="custom-event-milestone">{{ item.milestoneLabel }}</span>
+              <div class="custom-event-actions" :class="{ 'is-confirming': pendingDeleteEventId === item.event.id }">
+                <template v-if="pendingDeleteEventId === item.event.id">
+                  <button type="button" class="custom-event-confirm-del" @click.stop="handleDeleteCustomEvent(item.event.id)">删</button>
+                  <button type="button" class="custom-event-cancel-del" @click.stop="pendingDeleteEventId = ''">取消</button>
+                </template>
+                <template v-else>
+                  <button type="button" class="custom-event-act-btn" title="编辑" aria-label="编辑纪念日" @click.stop="openEditEventModal(item.event)">
+                    <Pencil :size="12" />
+                  </button>
+                  <button type="button" class="custom-event-act-btn is-danger" title="删除" aria-label="删除纪念日" @click.stop="pendingDeleteEventId = item.event.id">
+                    <Trash2 :size="12" />
+                  </button>
+                </template>
+              </div>
+            </div>
+            <div class="custom-event-meta">{{ item.ruleSummary }}</div>
+            <div v-if="item.event.note" class="custom-event-note" :title="item.event.note">{{ item.event.note }}</div>
           </div>
         </div>
         
@@ -2742,6 +3532,16 @@ onUnmounted(() => {
       </div>
     </Teleport>
 
+    <!-- 自定义纪念日新增/编辑弹窗 -->
+    <CustomEventModal
+      :visible="showEventModal"
+      :event="editingEvent"
+      :initial-date="eventModalInitialDate"
+      @close="closeEventModal"
+      @save="handleSaveCustomEvent"
+      @delete="handleDeleteCustomEvent"
+    />
+
     <!-- 首次开启天气时的非阻塞轻提示 -->
     <div v-if="weatherNoticeVisible" class="weather-notice-toast" role="status" aria-live="polite">
       <p class="weather-notice-text">
@@ -2852,8 +3652,7 @@ onUnmounted(() => {
 .picker-dropdown {
   position: absolute;
   top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
   background: var(--panel-bg);
   border-radius: var(--he-radius-md, 8px);
   box-shadow: var(--he-surface-highlight, none), var(--he-shadow-lg, 0 4px 12px rgba(0,0,0,0.15));
@@ -3538,6 +4337,21 @@ onUnmounted(() => {
   color: var(--on-primary, #ffffff) !important;
 }
 
+.day-cell.today .custom-event-dot {
+  background-color: var(--on-primary, #ffffff);
+}
+
+.custom-event-dot {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background-color: var(--primary-color);
+  pointer-events: none;
+}
+
 .day-cell.other-month {
   opacity: 0.3;
 }
@@ -3554,11 +4368,55 @@ onUnmounted(() => {
 
 .lunar-day {
   font-size: 0.75rem;
+  line-height: 1.25;
   color: var(--secondary-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lunar-day-slot {
+  position: relative;
+  width: 100%;
+  height: 1.25em;
+  line-height: 1.25;
+  font-size: 0.75rem;
+  overflow: hidden;
+}
+
+.lunar-day-slot .lunar-day {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: inherit;
+}
+
+.festival-ticker-enter-active,
+.festival-ticker-leave-active {
+  transition: transform 0.42s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.34s ease;
+  will-change: transform, opacity;
+}
+
+.festival-ticker-enter-from {
+  transform: translateY(100%);
+  opacity: 0;
+}
+
+.festival-ticker-leave-to {
+  transform: translateY(-100%);
+  opacity: 0;
 }
 
 .lunar-day.festival {
   color: var(--accent-color);
+  font-weight: 500;
+}
+
+.lunar-day.custom-event-label {
+  color: var(--primary-color);
   font-weight: 500;
 }
 
@@ -3635,6 +4493,171 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.almanac-add-event-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--he-radius-sm, 7px);
+  border: 1px solid var(--almanac-soft-line);
+  background: var(--almanac-board-bg);
+  color: var(--almanac-gold);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.almanac-add-event-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+/* 右侧当日自定义纪念日卡片 */
+.custom-events-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.custom-event-card {
+  position: relative;
+  padding: 8px 10px 8px 11px;
+  border-radius: var(--he-radius-sm, 8px);
+  background: var(--event-card-bg, var(--almanac-board-bg));
+  border: 1px solid var(--event-card-border, var(--almanac-soft-line));
+  border-left: 3px solid var(--primary-color);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: background-color 0.15s ease;
+}
+
+.custom-event-card:hover {
+  background: var(--event-card-hover-bg, var(--hover-bg));
+}
+
+.custom-event-card-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.custom-event-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary-color);
+  flex-shrink: 0;
+}
+
+.custom-event-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.custom-event-milestone {
+  flex-shrink: 0;
+  font-size: 0.66rem;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--event-badge-bg, var(--hover-bg));
+  color: var(--almanac-gold, var(--accent-color));
+  white-space: nowrap;
+}
+
+.custom-event-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.custom-event-card:hover .custom-event-actions,
+.custom-event-card:focus-within .custom-event-actions,
+.custom-event-actions.is-confirming {
+  opacity: 1;
+}
+
+.custom-event-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--secondary-text);
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.custom-event-act-btn:hover {
+  background: var(--hover-bg);
+  color: var(--primary-color);
+}
+
+.custom-event-act-btn.is-danger:hover {
+  color: var(--error-color, #dc2626);
+}
+
+.custom-event-confirm-del {
+  padding: 1px 6px;
+  border: none;
+  border-radius: 4px;
+  background: var(--error-color, #dc2626);
+  color: #ffffff;
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
+.custom-event-cancel-del {
+  padding: 1px 4px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
+.custom-event-cancel-del:hover {
+  color: var(--text-color);
+}
+
+.custom-event-meta {
+  font-size: 0.7rem;
+  color: var(--secondary-text);
+  line-height: 1.3;
+}
+
+.custom-event-note {
+  font-size: 0.74rem;
+  color: var(--text-color);
+  opacity: 0.85;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .solar-full {
@@ -4150,9 +5173,10 @@ onUnmounted(() => {
 .weather-brief {
   position: relative;
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 4px;
   font-size: 0.8rem;
+  line-height: 1.25;
   color: var(--secondary-text);
   cursor: default;
   padding: 4px 10px;
@@ -4174,6 +5198,8 @@ onUnmounted(() => {
 
 .weather-brief-icon {
   font-size: 1rem;
+  line-height: 1;
+  align-self: center;
   flex-shrink: 0;
 }
 
@@ -4757,8 +5783,8 @@ onUnmounted(() => {
   position: absolute;
   top: calc(100% + 12px);
   right: 0;
-  width: 230px;
-  max-height: 400px;
+  width: 268px;
+  max-height: 430px;
   background: var(--panel-bg);
   border-radius: var(--he-radius-md, 12px);
   z-index: 300;
@@ -4771,13 +5797,184 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.festival-list-title {
-  padding: 12px 16px;
-  font-size: 0.95rem;
-  font-weight: 600;
-  color: var(--text-color);
+.festival-list-header {
+  padding: 10px 12px 9px;
   border-bottom: 1px solid var(--border-color);
   background: var(--panel-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.festival-list-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.festival-list-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.festival-list-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--he-ink, var(--primary-color));
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.festival-list-add-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--primary-color);
+}
+
+.festival-filter-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover-bg);
+}
+
+.festival-filter-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+  font-family: inherit;
+}
+
+.festival-filter-tab:hover {
+  color: var(--text-color);
+}
+
+.festival-filter-tab.active {
+  background: var(--primary-color);
+  color: var(--on-primary, #ffffff);
+  font-weight: 500;
+}
+
+.festival-filter-count {
+  font-size: 0.64rem;
+  opacity: 0.85;
+}
+
+.festival-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 25px;
+  border-radius: 6px;
+  background: var(--almanac-board-bg, var(--hover-bg));
+  border: 1px solid var(--almanac-soft-line, transparent);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.festival-search-box:focus-within {
+  border-color: var(--primary-color);
+  background: var(--bg-color);
+}
+
+.festival-search-icon {
+  position: absolute;
+  left: 7px;
+  color: var(--secondary-text);
+  opacity: 0.55;
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.festival-search-input {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0 22px 0 23px;
+  font-size: 0.72rem;
+  color: var(--text-color);
+  outline: none;
+  font-family: inherit;
+}
+
+.festival-search-input::placeholder {
+  color: var(--secondary-text);
+  opacity: 0.6;
+}
+
+.festival-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--secondary-text);
+  opacity: 0.7;
+  cursor: pointer;
+  transition: opacity 0.15s, background-color 0.15s;
+}
+
+.festival-search-clear:hover {
+  opacity: 1;
+  background: var(--hover-bg);
+  color: var(--text-color);
+}
+
+.festival-search-empty {
+  padding: 22px 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.festival-search-empty p {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--secondary-text);
+}
+
+.festival-search-reset {
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--secondary-text);
+  font-size: 0.7rem;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+  font-family: inherit;
+}
+
+.festival-search-reset:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
 }
 
 .festival-list-content {
@@ -4822,6 +6019,7 @@ onUnmounted(() => {
   background: var(--cell-bg);
   border-radius: 8px;
   border: 1px solid var(--border-color);
+  overflow: hidden;
 }
 
 .festival-list-item {
@@ -4842,27 +6040,144 @@ onUnmounted(() => {
   background: var(--hover-bg);
 }
 
+.festival-list-item.is-custom-item {
+  border-left: 2px solid var(--primary-color);
+  padding-left: 8px;
+  background: var(--event-card-bg, transparent);
+}
+
+.festival-list-item.is-custom-item:hover {
+  background: var(--event-card-hover-bg, var(--hover-bg));
+}
+
+.festival-list-item.is-past-item {
+  opacity: 0.72;
+}
+
 .festival-item-left {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .festival-item-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  min-width: 0;
+}
+
+.festival-custom-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary-color);
+  flex-shrink: 0;
 }
 
 .festival-item-name {
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 500;
   color: var(--text-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.festival-milestone-badge {
+  flex-shrink: 0;
+  font-size: 0.62rem;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--event-badge-bg, var(--hover-bg));
+  color: var(--almanac-gold, var(--accent-color));
+  white-space: nowrap;
 }
 
 .festival-item-date {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: var(--secondary-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.festival-item-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
+.festival-item-manage {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.festival-list-item.is-manageable:hover .festival-item-manage,
+.festival-list-item.is-manageable:focus-within .festival-item-manage,
+.festival-item-manage.is-confirming {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .custom-event-actions,
+  .festival-item-manage {
+    opacity: 1;
+  }
+}
+
+.festival-item-countdown.is-past {
+  color: var(--secondary-text);
+}
+
+.custom-list-empty {
+  padding: 26px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.custom-list-empty-title {
+  margin: 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.custom-list-empty-desc {
+  margin: 0 0 6px;
+  font-size: 0.74rem;
+  color: var(--secondary-text);
+  line-height: 1.45;
+}
+
+.custom-list-empty-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: 1px solid var(--he-primary-border, var(--primary-color));
+  border-radius: var(--he-radius-sm, 7px);
+  background: var(--primary-color);
+  color: var(--on-primary, #ffffff);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.15s;
+  font-family: inherit;
+}
+
+.custom-list-empty-btn:hover {
+  opacity: 0.9;
 }
 
 .festival-rest-badge {
@@ -5190,7 +6505,8 @@ onUnmounted(() => {
     font-size: 0.96rem;
   }
 
-  .lunar-day {
+  .lunar-day,
+  .lunar-day-slot {
     font-size: 0.66rem;
   }
 
@@ -5210,7 +6526,12 @@ onUnmounted(() => {
 
   .festival-list-panel {
     right: -68px;
-    width: min(250px, calc(100vw - 24px));
+    width: min(276px, calc(100vw - 24px));
+  }
+
+  .custom-event-actions,
+  .festival-item-manage {
+    opacity: 1;
   }
 
   .settings-panel {
