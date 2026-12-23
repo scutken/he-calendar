@@ -311,20 +311,30 @@ test('uTools 环境配置自有 token/key 时直连官方接口，网页端仍�
     'https://restapi.amap.com/v3/geocode/geo?address=%E5%B9%BF%E4%B8%9C%E7%9C%81%E6%B7%B1%E5%9C%B3%E5%B8%82&output=JSON&key=my-amap-key',
   )
 
-  // 2. 网页端 + 自有凭据：继续走 /api 代理并通过请求头透传
+  // 2. 网页端 + 自有凭据：继续走 /api 代理并按接口最小化透传请求头（不跨接口携带另一项凭据）
   globalThis.window = undefined
   await getForecastWeather(22.56, 113.89)
   await searchCity('深圳')
 
   assert.equal(calls[4].url, '/api/weather/current?lon=113.89&lat=22.56')
   assert.equal(calls[4].headers['X-Caiyun-Token'], 'my-caiyun-token')
+  assert.equal(calls[4].headers['X-Amap-Key'], undefined)
   assert.equal(calls[5].url, '/api/geo/search?q=%E6%B7%B1%E5%9C%B3')
   assert.equal(calls[5].headers['X-Amap-Key'], 'my-amap-key')
+  assert.equal(calls[5].headers['X-Caiyun-Token'], undefined)
 
-  // 3. uTools 正式环境 + 未配置自有凭据：回落到线上代理
-  setUserCaiyunToken('')
+  // 3. uTools 正式环境仅配置单侧凭据时，另一侧走线上代理不透传已配置凭据
   setUserAmapKey('')
   globalThis.window = { utools: {} }
+  await searchCity('深圳')
+  assert.equal(calls[6].url, 'https://cal.heshe.tech/api/geo/search?q=%E6%B7%B1%E5%9C%B3')
+  assert.equal(calls[6].headers['X-Caiyun-Token'], undefined)
+  assert.equal(calls[6].headers['X-Amap-Key'], undefined)
+
+  // 4. uTools 正式环境 + 未配置自有凭据：回落到线上代理
+  setUserCaiyunToken('')
+  setUserAmapKey('')
   await getForecastWeather(22.56, 113.89)
-  assert.equal(calls[6].url, 'https://cal.heshe.tech/api/weather/current?lon=113.89&lat=22.56')
+  assert.equal(calls[7].url, 'https://cal.heshe.tech/api/weather/current?lon=113.89&lat=22.56')
+  assert.equal(calls[7].headers['X-Caiyun-Token'], undefined)
 })

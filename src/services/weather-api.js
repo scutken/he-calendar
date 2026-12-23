@@ -67,12 +67,20 @@ export const setUserCaiyunToken = (value) => writeLocal(TOKEN_STORAGE_KEY, Strin
 export const getUserAmapKey = () => readLocal(AMAP_STORAGE_KEY)
 export const setUserAmapKey = (value) => writeLocal(AMAP_STORAGE_KEY, String(value || '').trim())
 
-const buildHeaders = () => {
+/**
+ * 按代理接口范围最小化附带用户自有凭据：
+ * - /weather/* 仅附带 X-Caiyun-Token
+ * - /geo/* 仅附带 X-Amap-Key
+ */
+const buildHeaders = (path) => {
   const headers = { Accept: 'application/json' }
-  const token = getUserCaiyunToken()
-  if (token) headers['X-Caiyun-Token'] = token
-  const amapKey = getUserAmapKey()
-  if (amapKey) headers['X-Amap-Key'] = amapKey
+  if (path.startsWith('/weather/')) {
+    const token = getUserCaiyunToken()
+    if (token) headers['X-Caiyun-Token'] = token
+  } else if (path.startsWith('/geo/')) {
+    const amapKey = getUserAmapKey()
+    if (amapKey) headers['X-Amap-Key'] = amapKey
+  }
   return headers
 }
 
@@ -157,7 +165,7 @@ async function requestJson(url, headers = { Accept: 'application/json' }) {
  * @returns {Promise<any>}
  */
 async function request(path) {
-  return await requestJson(`${getApiBase()}${path}`, buildHeaders())
+  return await requestJson(`${getApiBase()}${path}`, buildHeaders(path))
 }
 
 /**
